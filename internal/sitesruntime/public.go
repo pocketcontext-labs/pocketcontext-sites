@@ -58,13 +58,14 @@ func bindCustomDomainGuard(e *core.ServeEvent, projectDir string) {
 
 	e.Router.Bind(&hook.Handler[*core.RequestEvent]{
 		Id:       "sitesCustomDomainGuard",
-		Priority: -950,
+		Priority: -1100,
 		Func: func(re *core.RequestEvent) error {
 			reqPath := re.Request.URL.Path
 			if !IsCustomDomainRequest(re.Request) {
-				// Never serve public site endpoints on the private Studio origin.
-				if reqPath == "/_s" || strings.HasPrefix(reqPath, "/_s/") {
-					return re.NotFoundError("Not found.", nil)
+				// Strictly restrict the private Studio origin to Studio UI and API/MCP/auth routes.
+				// Public site paths, /_s/*, and unknown paths (e.g. /status, /ready) return 404.
+				if !isStudioAllowedPath(reqPath) {
+					return writeNeutralNotFound(re)
 				}
 				return re.Next()
 			}
@@ -116,6 +117,13 @@ func bindCustomDomainGuard(e *core.ServeEvent, projectDir string) {
 			return servePublicStaticSite(re, projectDir)
 		},
 	})
+}
+
+func isStudioAllowedPath(p string) bool {
+	if p == "/" || p == "/up" {
+		return true
+	}
+	return strings.HasPrefix(p, "/assets/") || isReservedCustomDomainPath(p)
 }
 
 func isReservedCustomDomainPath(p string) bool {
