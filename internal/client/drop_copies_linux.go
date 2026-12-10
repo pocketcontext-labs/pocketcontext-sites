@@ -48,7 +48,18 @@ func registerWorkspaceCopies(e *core.ServeEvent, p *appserver.Project, id string
 }
 
 func copyOriginals(ctx context.Context, db *sql.DB) ([]workspacecopy.File, error) {
-	rows, err := db.QueryContext(ctx, `SELECT storage_key, sha256, size_bytes FROM link_assets WHERE archived_at = '' ORDER BY id`)
+	rows, err := db.QueryContext(ctx, `
+		SELECT DISTINCT b.sha256, b.size_bytes
+		FROM site_blobs b
+		WHERE b.sha256 IN (
+			SELECT f.sha256 FROM site_files f
+			JOIN sites_settings s ON s.active_release_id = f.release_id
+			WHERE s.singleton = 'default'
+			UNION
+			SELECT m.sha256 FROM site_media m WHERE m.archived_at = ''
+		)
+		ORDER BY b.sha256
+	`)
 	if err != nil {
 		return nil, err
 	}
@@ -56,12 +67,13 @@ func copyOriginals(ctx context.Context, db *sql.DB) ([]workspacecopy.File, error
 	var files []workspacecopy.File
 	for rows.Next() {
 		var f workspacecopy.File
-		if err := rows.Scan(&f.Path, &f.SHA256, &f.Size); err != nil {
+		if err := rows.Scan(&f.SHA256, &f.Size); err != nil {
 			return nil, err
 		}
-		if f.Size < 0 || f.Size > sitesruntime.MaxAssetBytes {
-			return nil, errors.New("invalid link asset size in snapshot")
+		if len(f.SHA256) != 64 || f.Size < 0 || f.Size > sitesruntime.MaxSingleFileBytes {
+			return nil, errors.New("invalid site blob metadata in snapshot")
 		}
+		f.Path = "sites-blobs/" + f.SHA256[:2] + "/" + f.SHA256
 		files = append(files, f)
 	}
 	return files, rows.Err()
