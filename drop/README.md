@@ -1,0 +1,7 @@
+# PocketContext Sites for Drop
+
+Build on Linux/amd64 with Go from `go.mod`, Node, pnpm, and `musl-gcc`. Run `drop/build.sh --version 0.1.0` to build the Studio UI and the static, single executable in `drop/build/`. The script verifies the pinned Litestream 0.5.18 payload and the 90 MiB release limit. Run `go test -tags "$(cat build-tags.txt),sites_drop" ./...`. The binary reports a 256 MiB memory minimum through `--drop-manifest`, which maps to Drop's 1× tier, and applies adaptive `GOMEMLIMIT` soft caps across the supervisor, backend, and Litestream processes when running inside small Drop microVMs.
+
+Drop provides one guest volume, the owner's verified email, the node sign-in email service, optional app-scoped S3 proxy, optional federated Drop sign-in (`identity_login_v1`), portable platform backups (`platform_backup_v1`), and optional custom domain routing (`custom_domain_v1`). Sites uses Drop's `drop/v2` managed environment contract. It serves the workspace on 8080 and authenticated lifecycle hooks on 8081 (flushing buffered analytics events to SQLite synchronously before Litestream's final sync on `suspend`/`terminate`).
+
+When `DROP_CUSTOM_DOMAIN` is set by Drop, Sites dedicates that hostname strictly to public static files, redirects, custom `404.html`, `/_s/m.js`, `POST /_s/e`, and `POST /_s/forms/{slug}`, keeping Studio UI, Media Library, owner APIs, and MCP private on `DROP_DOMAIN`.

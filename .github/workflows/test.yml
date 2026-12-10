@@ -1,0 +1,58 @@
+name: Test
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2025]
+    runs-on: ${{ matrix.runner }}
+    env:
+      PY: ${{ matrix.runner == 'windows-2025' && 'python' || 'python3' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Build and test the Studio UI
+        working-directory: ui
+        run: |
+          npm install --global pnpm@10.33.2
+          pnpm install --frozen-lockfile
+          pnpm typecheck
+          pnpm test
+          pnpm build
+      - name: Shared library pin and build tags
+        run: |
+          ! grep -q '^replace' go.mod
+          test -z "$(go env GOWORK | grep -v '^off$')"
+          grep -Eq '^[[:space:]]*github.com/pocketcontext-labs/pocketcontext-core v[0-9]+\.[0-9]+\.[0-9]+$' go.mod
+          go mod download github.com/pocketcontext-labs/pocketcontext-core
+          diff build-tags.txt "$(go list -m -f '{{.Dir}}' github.com/pocketcontext-labs/pocketcontext-core)/build-tags.txt"
+      - name: Unit tests
+        run: |
+          packages=./...
+          if [ "$RUNNER_OS" = Windows ]; then packages="./internal/appconfig ./internal/client ./internal/sitesruntime"; fi
+          CGO_ENABLED=1 go test -tags "$(cat build-tags.txt)" $packages
+      - name: Build the binary
+        run: |
+          exe=pocketcontext-sites
+          if [ "$RUNNER_OS" = Windows ]; then exe=pocketcontext-sites.exe; fi
+          CGO_ENABLED=1 go build -trimpath -tags "$(cat build-tags.txt)" -o "bin/$exe" ./cmd/pocketcontext-sites
+          echo "EXE=bin/$exe" >> "$GITHUB_ENV"
+      - name: Name check of the repository and binary
+        run: $PY tests/name_check.py --binary "$EXE"
+      - name: Identity check of the repository and binary
+        run: $PY tests/identity_check.py --binary "$EXE"

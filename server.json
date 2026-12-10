@@ -1,0 +1,206 @@
+{
+  "authCollection": "users",
+  "tables": {
+    "site_releases": [
+      "id",
+      "version",
+      "status",
+      "message",
+      "file_count",
+      "total_bytes",
+      "manifest_sha256",
+      "parent_release_id",
+      "actor",
+      "reported_agent",
+      "published_at",
+      "created",
+      "updated"
+    ],
+    "site_files": [
+      "id",
+      "release_id",
+      "path",
+      "sha256",
+      "content_type",
+      "size_bytes",
+      "is_html",
+      "text_excerpt",
+      "created",
+      "updated"
+    ],
+    "site_blobs": [
+      "id",
+      "sha256",
+      "size_bytes",
+      "content_type",
+      "local_present",
+      "s3_synced",
+      "last_accessed_at",
+      "created",
+      "updated"
+    ],
+    "site_media": [
+      "id",
+      "filename",
+      "suggested_path",
+      "sha256",
+      "content_type",
+      "size_bytes",
+      "width",
+      "height",
+      "alt_text",
+      "archived_at",
+      "created",
+      "updated"
+    ],
+    "site_redirects": [
+      "id",
+      "source_path",
+      "destination",
+      "status_code",
+      "enabled",
+      "created",
+      "updated"
+    ],
+    "site_forms": [
+      "id",
+      "slug",
+      "name",
+      "enabled",
+      "honeypot_field",
+      "min_submit_ms",
+      "success_redirect",
+      "notify_webhook_format",
+      "notify_email_to",
+      "created",
+      "updated"
+    ],
+    "site_submissions": [
+      "id",
+      "form_id",
+      "form_slug",
+      "status",
+      "sender_name",
+      "sender_email",
+      "summary",
+      "payload_json",
+      "page_path",
+      "country",
+      "ip_hash",
+      "spam_reason",
+      "created",
+      "updated"
+    ],
+    "analytics_events": [
+      "id",
+      "ts",
+      "event_type",
+      "event_name",
+      "path",
+      "visitor_hash",
+      "session_hash",
+      "is_new_session",
+      "duration_ms",
+      "referrer_host",
+      "utm_source",
+      "utm_medium",
+      "utm_campaign",
+      "country",
+      "device_type",
+      "os",
+      "browser",
+      "props_json",
+      "created"
+    ],
+    "analytics_daily_pages": [
+      "id",
+      "day",
+      "path",
+      "pageviews",
+      "unique_visitors",
+      "entries",
+      "bounces",
+      "total_duration_ms",
+      "created",
+      "updated"
+    ],
+    "analytics_daily_dims": [
+      "id",
+      "day",
+      "dim_type",
+      "dim_value",
+      "hits",
+      "unique_visitors",
+      "created",
+      "updated"
+    ],
+    "sites_events": [
+      "id",
+      "event_type",
+      "actor",
+      "reported_agent",
+      "release_id",
+      "detail_json",
+      "created"
+    ]
+  },
+  "public": {
+    "collections": [
+      "site_releases",
+      "site_files",
+      "site_blobs",
+      "site_media",
+      "site_redirects",
+      "site_forms",
+      "site_submissions",
+      "analytics_events",
+      "analytics_daily_pages",
+      "analytics_daily_dims",
+      "sites_events"
+    ]
+  },
+  "timeoutMs": 2000,
+  "maxRows": 500,
+  "maxBytes": 1048576,
+  "tracing": {
+    "enabled": false,
+    "service": "pocketcontext-sites",
+    "delivery": "buffer",
+    "captureSql": true,
+    "maxBytes": 16777216
+  },
+  "search": {
+    "maxIndexBytes": 8388608,
+    "cacheBytes": 67108864,
+    "indexes": {
+      "files": {
+        "collection": "site_files",
+        "columns": [
+          "path",
+          "text_excerpt"
+        ],
+        "snippetColumn": "text_excerpt"
+      },
+      "submissions": {
+        "collection": "site_submissions",
+        "columns": [
+          "form_slug",
+          "sender_name",
+          "sender_email",
+          "summary",
+          "payload_json"
+        ],
+        "snippetColumn": "summary"
+      },
+      "media": {
+        "collection": "site_media",
+        "columns": [
+          "filename",
+          "suggested_path",
+          "alt_text"
+        ],
+        "snippetColumn": "filename"
+      }
+    }
+  }
+}

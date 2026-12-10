@@ -1,0 +1,53 @@
+# Installs a fixed PocketContext Sites release on Windows.
+# Usage: irm https://github.com/pocketcontext-labs/pocketcontext-sites/releases/download/v@VERSION@/install.ps1 | iex
+# Target folder (required): $env:POCKETCONTEXT_SITES_INSTALL_DIR, the project folder beside
+# sites.db, for example inside OneDrive, iCloud Drive, Dropbox or Google Drive.
+& {
+    $ErrorActionPreference = 'Stop'
+    Set-StrictMode -Version 3
+    $version = '@VERSION@'
+    if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'pocketcontext-sites: invalid release version' }
+    if (-not [Environment]::Is64BitOperatingSystem) { throw 'pocketcontext-sites: 64-bit Windows is required' }
+    $arch = $env:PROCESSOR_ARCHITEW6432
+    if (-not $arch) { $arch = $env:PROCESSOR_ARCHITECTURE }
+    # Windows on ARM runs the amd64 build through emulation.
+    if ($arch -notin @('AMD64', 'ARM64')) { throw "pocketcontext-sites: unsupported architecture $arch" }
+    $dir = $env:POCKETCONTEXT_SITES_INSTALL_DIR
+    if (-not $dir) { throw 'pocketcontext-sites: set $env:POCKETCONTEXT_SITES_INSTALL_DIR to the installation directory (the project folder)' }
+    if (-not [System.IO.Path]::IsPathRooted($dir)) { throw 'pocketcontext-sites: the installation directory must be an absolute path' }
+    $archive = "pocketcontext-sites_${version}_windows_amd64.zip"
+    $base = "https://github.com/pocketcontext-labs/pocketcontext-sites/releases/download/v$version"
+    $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("pocketcontext-sites-install-" + [Guid]::NewGuid())
+    New-Item -ItemType Directory -Path $tmp | Out-Null
+    $stage = $null
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        Invoke-WebRequest -UseBasicParsing -Uri "$base/checksums.txt" -OutFile "$tmp\checksums.txt"
+        $lines = @(Get-Content "$tmp\checksums.txt" | Where-Object { $_ -match "^([0-9a-f]{64})  $([regex]::Escape($archive))$" })
+        if ($lines.Count -ne 1) { throw 'pocketcontext-sites: archive is missing from checksums.txt' }
+        $expected = ($lines[0] -split '  ')[0]
+        Invoke-WebRequest -UseBasicParsing -Uri "$base/$archive" -OutFile "$tmp\$archive"
+        $actual = (Get-FileHash -Algorithm SHA256 "$tmp\$archive").Hash.ToLowerInvariant()
+        if ($actual -ne $expected) { throw 'pocketcontext-sites: archive checksum mismatch' }
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $zip = [System.IO.Compression.ZipFile]::OpenRead("$tmp\$archive")
+        try {
+            # Compare as a set: Sort-Object orders names case-insensitively.
+            $names = @($zip.Entries | ForEach-Object { $_.FullName })
+            if ($names.Count -ne 2 -or -not ($names -ccontains 'pocketcontext-sites.exe') -or -not ($names -ccontains 'THIRD_PARTY_NOTICES.txt')) { throw 'pocketcontext-sites: unexpected release archive layout' }
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            $destination = Join-Path $dir 'pocketcontext-sites.exe'
+            $stage = Join-Path $dir ('.pocketcontext-sites-' + [Guid]::NewGuid() + '.exe')
+            # Extract only the executable into our own file name.
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry('pocketcontext-sites.exe'), $stage)
+        } finally { $zip.Dispose() }
+        if ((Get-Item $stage).Length -eq 0) { throw 'pocketcontext-sites: archive executable is empty' }
+        Unblock-File -Path $stage
+        Move-Item -Force -Path $stage -Destination $destination
+        Write-Output "Installed PocketContext Sites $version at $destination"
+        Write-Output "Next: & '$destination' init   (asks for the reader password; the database sites.db is created beside the binary)"
+    } finally {
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $tmp
+        if ($stage -and (Test-Path $stage)) { Remove-Item -Force $stage }
+    }
+}

@@ -1,0 +1,17 @@
+pb_data/
+.env*
+__pycache__/
+*.pyc
+vault/
+.private/
+ui/node_modules/
+ui/dist/
+ui/test-results/
+ui/playwright-report/
+ui/*.tsbuildinfo
+bin/
+dist/
+drop/build/
+internal/dropsupervisor/assets/litestream-linux-amd64.gz
+# Zig cross-compiles can leave an empty object file named "-.o".
+-.o

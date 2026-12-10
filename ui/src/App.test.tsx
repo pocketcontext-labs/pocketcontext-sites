@@ -1,0 +1,108 @@
+import { cleanup, render, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import App from "./App";
+import { api, pb } from "./api";
+import { rememberDropReturn } from "./oauthReturn";
+
+function makeValidJwt(): string {
+  const header = btoa(JSON.stringify({ alg: "HS256", typ: "JWT" }));
+  const payload = btoa(
+    JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }),
+  );
+  return `${header}.${payload}.sig`;
+}
+
+describe("App Drop SSO callback fragment cleanup", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    pb.authStore.save(makeValidJwt(), {
+      id: "owner1",
+      collectionId: "users",
+      collectionName: "users",
+      email: "owner@example.com",
+    });
+
+    vi.spyOn(api, "refreshSession").mockResolvedValue(undefined);
+    vi.spyOn(api, "connection").mockResolvedValue({
+      kind: "mcp",
+      url: "https://sites.example.test/mcp",
+    });
+    vi.spyOn(api, "readWorkspaceInfo").mockResolvedValue({
+      drop_domain: "sites.example.test",
+      custom_domain: "myportfolio.example",
+      site_url: "https://myportfolio.example",
+      studio_url: "https://sites.example.test",
+      release_count: 0,
+      media_count: 0,
+      redirect_count: 0,
+      unread_submissions: 0,
+      total_submissions: 0,
+      live_visitors: 0,
+      local_blob_bytes: 0,
+      local_blob_count: 0,
+      forms: [],
+      settings: {
+        active_release_id: "",
+        analytics_enabled: true,
+        analytics_inject_script: true,
+        analytics_retention_days: 30,
+        clean_urls: true,
+        resend_configured: false,
+        mcp_redirect_exceptions: [],
+        revision: 1,
+      },
+    });
+    vi.spyOn(api, "readAnalyticsSummary").mockResolvedValue({
+      period: "24h",
+      live_visitors: 0,
+      live_pages: [],
+      visitors: 0,
+      pageviews: 0,
+      sessions: 0,
+      bounce_rate: 0,
+      avg_duration_sec: 0,
+      form_submissions: 0,
+      timeseries: [],
+      top_pages: [],
+      referrers: [],
+      countries: [],
+      devices: [],
+      os: [],
+      browsers: [],
+      utm_sources: [],
+      custom_events: [],
+    });
+    vi.spyOn(api, "connectedApps").mockResolvedValue([]);
+    vi.spyOn(api, "readMedia").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "readReleases").mockResolvedValue({
+      items: [],
+      active_release_id: "",
+    });
+    vi.spyOn(api, "readRedirects").mockResolvedValue({ items: [] });
+  });
+
+  afterEach(() => {
+    cleanup();
+    pb.authStore.clear();
+    vi.restoreAllMocks();
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("clears Drop callback fragments and restores saved studio route", async () => {
+    rememberDropReturn("#/site");
+    window.history.replaceState(null, "", "/#code=abc123&state=xyz");
+    render(<App />);
+    await waitFor(() => {
+      expect(window.location.hash).toBe("#/site");
+    });
+  });
+
+  it("renders onboarding card when no release is published yet", async () => {
+    window.history.replaceState(null, "", "/#/");
+    const { findByText } = render(<App />);
+    expect(
+      await findByText(/Launch your site with your AI agent/i),
+    ).toBeInTheDocument();
+  });
+});
