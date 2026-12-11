@@ -139,22 +139,35 @@ type SiteSubmission struct {
 }
 
 type WorkspaceInfo struct {
-	CustomDomain       string       `json:"custom_domain,omitempty"`
-	DropDomain         string       `json:"drop_domain,omitempty"`
-	SiteURL            string       `json:"site_url,omitempty"`
-	StudioURL          string       `json:"studio_url"`
-	ManageURL          string       `json:"manage_url,omitempty"`
-	ActiveRelease      *SiteRelease `json:"active_release,omitempty"`
-	ReleaseCount       int          `json:"release_count"`
-	MediaCount         int          `json:"media_count"`
-	RedirectCount      int          `json:"redirect_count"`
-	UnreadSubmissions  int          `json:"unread_submissions"`
-	TotalSubmissions   int          `json:"total_submissions"`
-	LiveVisitors       int          `json:"live_visitors"`
-	Settings           SiteSettings `json:"settings"`
-	Forms              []SiteForm   `json:"forms"`
-	LocalBlobBytes     int64        `json:"local_blob_bytes"`
-	LocalBlobCount     int          `json:"local_blob_count"`
+	DropAppID           string       `json:"drop_app_id,omitempty"`
+	CustomDomain        string       `json:"custom_domain,omitempty"`
+	DropDomain          string       `json:"drop_domain,omitempty"`
+	SiteURL             string       `json:"site_url,omitempty"`
+	AppURL              string       `json:"app_url"`
+	ManageURL           string       `json:"manage_url,omitempty"`
+	PublicStatus        string       `json:"public_status"`
+	PublicServingNotice string       `json:"public_serving_notice,omitempty"`
+	ActiveRelease       *SiteRelease `json:"active_release,omitempty"`
+	ReleaseCount        int          `json:"release_count"`
+	MediaCount          int          `json:"media_count"`
+	RedirectCount       int          `json:"redirect_count"`
+	UnreadSubmissions   int          `json:"unread_submissions"`
+	TotalSubmissions    int          `json:"total_submissions"`
+	LiveVisitors        int          `json:"live_visitors"`
+	Settings            SiteSettings `json:"settings"`
+	Forms               []SiteForm   `json:"forms"`
+	LocalBlobBytes      int64        `json:"local_blob_bytes"`
+	LocalBlobCount      int          `json:"local_blob_count"`
+}
+
+// DropAppID returns the canonical Drop app record ID (without NibRunner's "d-" prefix)
+// so callers and agents can pass it directly to PocketContext Drop APIs and MCP tools.
+func DropAppID() string {
+	id := strings.TrimSpace(os.Getenv("DROP_APP_ID"))
+	if id == "" {
+		id = strings.TrimSpace(os.Getenv("CREW_DROP_APP_ID"))
+	}
+	return strings.TrimPrefix(id, "d-")
 }
 
 func CustomDomain() string {
@@ -187,7 +200,7 @@ func IsCustomDomainRequest(r *http.Request) bool {
 	return host == custom
 }
 
-func StudioBaseURL(r *http.Request) string {
+func AppBaseURL(r *http.Request) string {
 	if d := DropDomain(); d != "" {
 		return "https://" + d
 	}

@@ -278,7 +278,104 @@ func TestOneTimeZipUploadLinkAndZipSlipRejection(t *testing.T) {
 	}
 
 	// Activate the draft release.
-	if _, err := handleWrite(app, req, projectDir, "release.activate", map[string]any{"release_id": releaseID}, "agent", "test-agent", ""); err != nil {
+	actOut, err := handleWrite(app, req, projectDir, "release.activate", map[string]any{"release_id": releaseID}, "agent", "test-agent", "")
+	if err != nil {
 		t.Fatalf("release.activate failed: %v", err)
+	}
+	actMap := actOut.(map[string]any)
+	if actMap["public_status"] != "awaiting_custom_domain" {
+		t.Fatalf("expected public_status=awaiting_custom_domain without custom domain, got %+v", actMap)
+	}
+	if _, hasLive := actMap["live_url"]; hasLive {
+		t.Fatalf("did not expect live_url without custom domain, got %+v", actMap)
+	}
+	if warn, _ := actMap["warning"].(string); !strings.Contains(warn, "NOT publicly reachable yet") {
+		t.Fatalf("expected explicit warning without custom domain, got %q", warn)
+	}
+}
+
+func TestWorkspaceInfoAndPublishDeliveryNoticesWithoutAndWithCustomDomain(t *testing.T) {
+	const canonicalID = "1234567890abcde"
+	const manageURL = "https://drop.example.test/#/apps/1234567890abcde?section=custom-domain"
+
+	for _, rawEnvID := range []string{"d-" + canonicalID, canonicalID} {
+		t.Run("DROP_APP_ID="+rawEnvID, func(t *testing.T) {
+			app, projectDir, _ := newTestSitesApp(t)
+			t.Setenv("DROP_APP_ID", rawEnvID)
+			t.Setenv("DROP_DOMAIN", "studio.example.test")
+			t.Setenv("DROP_APP_MANAGE_URL", manageURL)
+			t.Setenv("DROP_CUSTOM_DOMAIN", "")
+
+			req := httptest.NewRequest(http.MethodPost, "https://studio.example.test/api/sites/read", nil)
+
+			// Before any release and without custom domain.
+			rawInfo, err := handleRead(app, req, projectDir, "workspace.info", map[string]any{})
+			if err != nil {
+				t.Fatalf("workspace.info failed: %v", err)
+			}
+			info := rawInfo.(WorkspaceInfo)
+			if info.DropAppID != canonicalID || info.PublicStatus != "awaiting_release_and_domain" || info.ManageURL != manageURL {
+				t.Fatalf("unexpected workspace.info before publish: %+v", info)
+			}
+			if !strings.Contains(info.PublicServingNotice, "studio.example.test") ||
+				!strings.Contains(info.PublicServingNotice, "custom_domain.set") ||
+				!strings.Contains(info.PublicServingNotice, canonicalID) ||
+				strings.Contains(info.PublicServingNotice, "d-"+canonicalID) {
+				t.Fatalf("expected canonical drop_app_id without d- in PublicServingNotice, got %q", info.PublicServingNotice)
+			}
+
+			// Publish v1 without custom domain -> staged/awaiting_custom_domain with canonical drop_app_id & warning.
+			pubOut, err := handleWrite(app, req, projectDir, "release.publish", map[string]any{
+				"message": "First build",
+				"files":   []any{map[string]any{"path": "/index.html", "content": "<h1>Hello</h1>"}},
+			}, "agent", "test-agent", "")
+			if err != nil {
+				t.Fatalf("release.publish failed: %v", err)
+			}
+			pubMap := pubOut.(map[string]any)
+			if pubMap["public_status"] != "awaiting_custom_domain" || pubMap["drop_app_id"] != canonicalID || pubMap["manage_url"] != manageURL {
+				t.Fatalf("unexpected publish output without custom domain: %+v", pubMap)
+			}
+			if _, hasLive := pubMap["live_url"]; hasLive {
+				t.Fatalf("did not expect live_url without custom domain: %+v", pubMap)
+			}
+			if warn, _ := pubMap["warning"].(string); !strings.Contains(warn, "custom_domain.set") ||
+				!strings.Contains(warn, canonicalID) ||
+				strings.Contains(warn, "d-"+canonicalID) {
+				t.Fatalf("expected canonical drop_app_id without d- in warning, got %q", warn)
+			}
+
+			// workspace.info after publish still without custom domain.
+			rawInfo, err = handleRead(app, req, projectDir, "workspace.info", map[string]any{})
+			if err != nil {
+				t.Fatalf("workspace.info after publish failed: %v", err)
+			}
+			info = rawInfo.(WorkspaceInfo)
+			if info.PublicStatus != "awaiting_custom_domain" || info.DropAppID != canonicalID {
+				t.Fatalf("expected awaiting_custom_domain + canonical drop_app_id, got %+v", info)
+			}
+
+			// Once DROP_CUSTOM_DOMAIN is attached, workspace.info and rollback report live_url cleanly.
+			t.Setenv("DROP_CUSTOM_DOMAIN", "mysite.example")
+			rawInfo, err = handleRead(app, req, projectDir, "workspace.info", map[string]any{})
+			if err != nil {
+				t.Fatalf("workspace.info with custom domain failed: %v", err)
+			}
+			info = rawInfo.(WorkspaceInfo)
+			if info.PublicStatus != "live" || info.PublicServingNotice != "" || info.SiteURL != "https://mysite.example" {
+				t.Fatalf("expected live workspace.info with custom domain, got %+v", info)
+			}
+			rbOut, err := handleWrite(app, req, projectDir, "release.rollback", map[string]any{"version": 1}, "agent", "test-agent", "")
+			if err != nil {
+				t.Fatalf("release.rollback failed: %v", err)
+			}
+			rbMap := rbOut.(map[string]any)
+			if rbMap["public_status"] != "live" || rbMap["live_url"] != "https://mysite.example" {
+				t.Fatalf("expected live_url on rollback with custom domain, got %+v", rbMap)
+			}
+			if _, hasWarn := rbMap["warning"]; hasWarn {
+				t.Fatalf("did not expect warning when custom domain is live: %+v", rbMap)
+			}
+		})
 	}
 }

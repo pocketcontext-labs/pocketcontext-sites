@@ -172,9 +172,10 @@ func handleRead(app core.App, r *http.Request, projectDir, op string, in map[str
 	switch op {
 	case "workspace.info":
 		info := WorkspaceInfo{
+			DropAppID:    DropAppID(),
 			CustomDomain: CustomDomain(),
 			DropDomain:   DropDomain(),
-			StudioURL:    StudioBaseURL(r),
+			AppURL:       AppBaseURL(r),
 			ManageURL:    ManageURL(),
 			Settings:     settings,
 			Forms:        []SiteForm{},
@@ -188,6 +189,7 @@ func handleRead(app core.App, r *http.Request, projectDir, op string, in map[str
 				info.ActiveRelease = &rel
 			}
 		}
+		info.PublicStatus, info.PublicServingNotice = workspacePublicStatus(info.CustomDomain, info.DropDomain, info.DropAppID, info.ManageURL, info.ActiveRelease != nil)
 		if recs, err := app.FindRecordsByFilter("site_releases", "", "", 500, 0); err == nil {
 			info.ReleaseCount = len(recs)
 		}
@@ -647,7 +649,7 @@ func executeWrite(ctx context.Context, app core.App, r *http.Request, projectDir
 		if err := app.Save(linkRec); err != nil {
 			return nil, err
 		}
-		uploadURL := StudioBaseURL(r) + "/api/sites/upload/" + token
+		uploadURL := AppBaseURL(r) + "/api/sites/upload/" + token
 		return map[string]any{
 			"upload_url": uploadURL,
 			"method":     "PUT",
@@ -689,10 +691,12 @@ func executeWrite(ctx context.Context, app core.App, r *http.Request, projectDir
 			"previous_release_id": settings.ActiveReleaseID,
 		})
 		go maybeEvictInactiveBlobs(app, projectDir)
-		return map[string]any{
+		out := map[string]any{
 			"ok":      true,
 			"release": recordToSiteRelease(relRec, relRec.Id),
-		}, nil
+		}
+		attachReleaseDeliveryInfo(out, true, relRec.GetInt("version"))
+		return out, nil
 
 	case "media.update":
 		id := strArg(in, "id")
@@ -871,7 +875,7 @@ func executeWrite(ctx context.Context, app core.App, r *http.Request, projectDir
 		// Notification secrets are strictly owner-only (never passed through LLM/MCP context).
 		if _, hasWH := in["notify_webhook_url"]; hasWH {
 			if actor != "owner" {
-				return nil, forbidden("Notification webhook URLs can only be configured in the Studio UI.")
+				return nil, forbidden("Notification webhook URLs can only be configured in the PocketContext Sites app.")
 			}
 			wh := strArg(in, "notify_webhook_url")
 			if wh != "" {
@@ -891,7 +895,7 @@ func executeWrite(ctx context.Context, app core.App, r *http.Request, projectDir
 		}
 		if _, hasEmail := in["notify_email_to"]; hasEmail {
 			if actor != "owner" {
-				return nil, forbidden("Notification email settings can only be configured in the Studio UI.")
+				return nil, forbidden("Notification email settings can only be configured in the PocketContext Sites app.")
 			}
 			rec.Set("notify_email_to", truncateStr(strArg(in, "notify_email_to"), 160))
 		}
@@ -903,7 +907,7 @@ func executeWrite(ctx context.Context, app core.App, r *http.Request, projectDir
 
 	case "form.test_alert":
 		if actor != "owner" {
-			return nil, forbidden("Test alerts can only be sent from the Studio UI.")
+			return nil, forbidden("Test alerts can only be sent from the PocketContext Sites app.")
 		}
 		slug := strArg(in, "slug")
 		if slug == "" {
@@ -919,12 +923,12 @@ func executeWrite(ctx context.Context, app core.App, r *http.Request, projectDir
 			Status:      "unread",
 			SenderName:  "PocketContext Sites",
 			SenderEmail: "test@example.com",
-			Summary:     "This is a test notification from your PocketContext Sites Studio.",
+			Summary:     "This is a test notification from your PocketContext Sites app.",
 			Created:     utcNowRFC3339(),
 		}
 		siteDomain := CustomDomain()
 		if siteDomain == "" {
-			siteDomain = StudioBaseURL(r)
+			siteDomain = AppBaseURL(r)
 		}
 		sent := []string{}
 		if wh := strings.TrimSpace(rec.GetString("notify_webhook_url")); wh != "" {
@@ -996,13 +1000,13 @@ func executeWrite(ctx context.Context, app core.App, r *http.Request, projectDir
 		}
 		if _, ok := in["resend_api_key"]; ok {
 			if actor != "owner" {
-				return nil, forbidden("Resend API key can only be configured in the Studio UI.")
+				return nil, forbidden("Resend API key can only be configured in the PocketContext Sites app.")
 			}
 			rec.Set("resend_api_key", strArg(in, "resend_api_key"))
 		}
 		if _, ok := in["resend_from_email"]; ok {
 			if actor != "owner" {
-				return nil, forbidden("Resend sender email can only be configured in the Studio UI.")
+				return nil, forbidden("Resend sender email can only be configured in the PocketContext Sites app.")
 			}
 			rec.Set("resend_from_email", truncateStr(strArg(in, "resend_from_email"), 160))
 		}
@@ -1278,8 +1282,75 @@ func opReleasePublish(ctx context.Context, app core.App, projectDir string, in m
 		"ok":      true,
 		"release": recordToSiteRelease(relRec, activeID),
 	}
-	if cd := CustomDomain(); cd != "" && activate {
-		out["live_url"] = "https://" + cd
-	}
+	attachReleaseDeliveryInfo(out, activate, relRec.GetInt("version"))
 	return out, nil
+}
+
+func workspacePublicStatus(customDomain, dropDomain, dropAppID, manageURL string, hasActiveRelease bool) (status, notice string) {
+	if customDomain != "" {
+		if hasActiveRelease {
+			return "live", ""
+		}
+		return "awaiting_release", ""
+	}
+	if hasActiveRelease {
+		status = "awaiting_custom_domain"
+	} else {
+		status = "awaiting_release_and_domain"
+	}
+	originDesc := "the Drop app domain"
+	if dropDomain != "" {
+		originDesc = dropDomain
+	}
+	var nextParts []string
+	if dropAppID != "" {
+		nextParts = append(nextParts, fmt.Sprintf("Drop MCP (drop_read what='credits' and what='custom_domain' app=%q, then drop_write op='custom_domain.set' and 'custom_domain.check')", dropAppID))
+	} else {
+		nextParts = append(nextParts, "Drop MCP (custom_domain.set)")
+	}
+	if manageURL != "" {
+		nextParts = append(nextParts, manageURL)
+	}
+	notice = fmt.Sprintf(
+		"Public static sites and previews are served exclusively on your custom domain—never on %s, which stays strictly private for the PocketContext Sites app and MCP for domain security and accountability. Build and preview locally first, then attach your custom domain via %s (requires positive Drop credits, no overdraft).",
+		originDesc,
+		strings.Join(nextParts, " or "),
+	)
+	return status, notice
+}
+
+func attachReleaseDeliveryInfo(out map[string]any, active bool, version int) {
+	if !active {
+		out["public_status"] = "draft"
+		return
+	}
+	if cd := CustomDomain(); cd != "" {
+		out["public_status"] = "live"
+		out["live_url"] = "https://" + cd
+		return
+	}
+	dropDomain := DropDomain()
+	dropAppID := DropAppID()
+	manageURL := ManageURL()
+	out["public_status"] = "awaiting_custom_domain"
+	if dropAppID != "" {
+		out["drop_app_id"] = dropAppID
+	}
+	if manageURL != "" {
+		out["manage_url"] = manageURL
+	}
+	originDesc := "the Drop app domain"
+	if dropDomain != "" {
+		originDesc = dropDomain
+	}
+	action := "attach a custom domain in PocketContext Drop (requires positive Drop credits, no overdraft)"
+	if dropAppID != "" {
+		action = fmt.Sprintf("attach a custom domain via Drop MCP (drop_read what='credits', drop_write op='custom_domain.set' for app %q, share the returned DNS records, then drop_write op='custom_domain.check') or in Drop Console", dropAppID)
+	}
+	out["warning"] = fmt.Sprintf(
+		"Release v%d is stored and set as active, but it is NOT publicly reachable yet because no custom domain is attached. By design (security and domain accountability), %s only serves the private PocketContext Sites app and MCP—never static site pages or previews. Do not share the Drop app URL as the live site URL. Preview changes locally, then %s.",
+		version,
+		originDesc,
+		action,
+	)
 }

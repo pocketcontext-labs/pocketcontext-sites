@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
+  AlertTriangle,
   Check,
   Copy,
   ExternalLink,
@@ -8,6 +9,7 @@ import {
   Globe,
   Mail,
   RefreshCw,
+  ShieldCheck,
   Sparkles,
   Timer,
   Upload,
@@ -17,7 +19,12 @@ import {
 import { api, type ConnectionState } from "../api";
 import { message } from "../errors";
 import { Button, toast } from "../components/ui/primitives";
-import type { AnalyticsSummary, WorkspaceInfo } from "../sites/types";
+import {
+  buildAttachDomainAgentPrompt,
+  buildEndToEndAgentPrompt,
+  type AnalyticsSummary,
+  type WorkspaceInfo,
+} from "../sites/types";
 
 type Period = "today" | "24h" | "7d" | "30d" | "all";
 
@@ -117,7 +124,7 @@ export function OverviewView({
   const [filterReferrer, setFilterReferrer] = useState("");
   const [summary, setSummary] = useState<AnalyticsSummary | null>(null);
   const [loading, setLoading] = useState(false);
-  const [copiedMcp, setCopiedMcp] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string>("");
   const [uploading, setUploading] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -151,12 +158,12 @@ export function OverviewView({
       ? connection.url
       : `${window.location.origin}/mcp`;
 
-  const copyText = async (text: string, label: string) => {
+  const copyText = async (text: string, label: string, key = label) => {
     try {
       await navigator.clipboard.writeText(text);
-      setCopiedMcp(true);
+      setCopiedKey(key);
       toast({ title: `${label} copied` });
-      window.setTimeout(() => setCopiedMcp(false), 1800);
+      window.setTimeout(() => setCopiedKey((cur) => (cur === key ? "" : cur)), 1800);
     } catch {
       toast({ title: `Could not copy ${label}` });
     }
@@ -182,8 +189,10 @@ export function OverviewView({
   };
 
   const hasRelease = Boolean(workspace?.active_release);
+  const appHost = workspace?.drop_domain || window.location.host;
 
   if (workspace && !hasRelease) {
+    const starterPrompt = buildEndToEndAgentPrompt(workspace);
     return (
       <div className="max-w-3xl mx-auto space-y-6">
         <div className="pc-card p-6 sm:p-8 space-y-5">
@@ -195,15 +204,31 @@ export function OverviewView({
               Launch your site with your AI agent
             </h1>
             <p className="text-sm text-[var(--pc-text-muted)] mt-1.5">
-              Connect this workspace via MCP, optionally drop photos or your CV into the Media
-              Library, and ask your agent to build and publish your homepage. First-party
-              analytics and your <code className="font-mono">/contact</code> form are already wired.
+              Build and preview your site locally with your agent, publish a release here via MCP,
+              and connect your custom domain on Drop to go live. First-party analytics and your{" "}
+              <code className="font-mono">/contact</code> form are already wired.
             </p>
+          </div>
+
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/8 p-4 flex items-start gap-3">
+            <ShieldCheck size={18} className="text-amber-700 dark:text-amber-300 shrink-0 mt-0.5" />
+            <div className="text-xs leading-relaxed space-y-1">
+              <div className="font-semibold text-[var(--pc-text)]">
+                Custom domain required to serve your site publicly
+              </div>
+              <p className="text-[var(--pc-text-muted)]">
+                This Drop address (<code className="font-mono">{appHost}</code>) is strictly your{" "}
+                <strong>private PocketContext Sites app &amp; MCP</strong>. For domain security and
+                accountability, PocketContext Sites never serves public websites or previews on
+                Drop&apos;s shared app domain. Preview locally with your agent while building, then
+                attach your own domain on Drop to go live.
+              </p>
+            </div>
           </div>
 
           <div className="space-y-2">
             <div className="text-xs font-semibold uppercase tracking-wider text-[var(--pc-text-muted)]">
-              1. Connect MCP Server (OAuth 2.1)
+              1. Connect Sites MCP Server (OAuth 2.1) &amp; build locally
             </div>
             <div className="flex flex-col sm:flex-row sm:items-center gap-2 rounded-lg border border-[var(--pc-border-strong)] bg-[var(--pc-surface-subtle)] px-3 py-2">
               <code className="flex-1 min-w-0 break-all text-xs sm:text-sm font-mono">
@@ -212,10 +237,24 @@ export function OverviewView({
               <Button
                 variant="primary"
                 size="sm"
-                onClick={() => void copyText(mcpUrl, "MCP URL")}
+                onClick={() => void copyText(mcpUrl, "MCP URL", "mcp")}
               >
-                {copiedMcp ? <Check size={14} /> : <Copy size={14} />}
-                {copiedMcp ? "Copied" : "Copy MCP URL"}
+                {copiedKey === "mcp" ? <Check size={14} /> : <Copy size={14} />}
+                {copiedKey === "mcp" ? "Copied" : "Copy MCP URL"}
+              </Button>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--pc-text-muted)] pt-0.5">
+              <span>
+                Using an agent connected to both <strong>Sites MCP</strong> and{" "}
+                <strong>Drop MCP</strong>?
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => void copyText(starterPrompt, "Agent workflow prompt", "starter")}
+              >
+                {copiedKey === "starter" ? <Check size={13} /> : <Copy size={13} />}
+                {copiedKey === "starter" ? "Prompt copied" : "Copy end-to-end agent prompt"}
               </Button>
             </div>
           </div>
@@ -257,39 +296,50 @@ export function OverviewView({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--pc-border)]">
-            <div className="flex items-center gap-2 text-xs text-[var(--pc-text-muted)]">
-              <Globe size={14} />
-              {workspace.custom_domain ? (
-                <span>
-                  Custom domain:{" "}
+          <div className="space-y-2 pt-2 border-t border-[var(--pc-border)]">
+            <div className="text-xs font-semibold uppercase tracking-wider text-[var(--pc-text-muted)]">
+              3. Required to go live: Attach your custom domain on Drop
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-2 text-xs text-[var(--pc-text-muted)] max-w-lg">
+                <Globe size={14} className="shrink-0 mt-0.5" />
+                {workspace.custom_domain ? (
+                  <span>
+                    Custom domain active:{" "}
+                    <a
+                      href={workspace.site_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-mono font-semibold text-[var(--pc-accent)] hover:underline"
+                    >
+                      {workspace.custom_domain}
+                    </a>
+                  </span>
+                ) : (
+                  <span>
+                    No custom domain attached yet. Connect your own domain in Drop Console or via
+                    Drop MCP (requires positive Drop credits, no overdraft).
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                {workspace.manage_url && (
                   <a
-                    href={workspace.site_url}
+                    href={workspace.manage_url}
                     target="_blank"
                     rel="noreferrer"
-                    className="font-mono font-semibold text-[var(--pc-accent)] hover:underline"
+                    className={`pc-btn pc-btn--sm ${
+                      workspace.custom_domain ? "pc-btn--secondary" : "pc-btn--primary"
+                    }`}
                   >
-                    {workspace.custom_domain}
+                    {workspace.custom_domain ? "Manage domain on Drop" : "Attach domain on Drop"}{" "}
+                    <ExternalLink size={13} />
                   </a>
-                </span>
-              ) : (
-                <span>No custom domain attached yet.</span>
-              )}
-            </div>
-            <div className="flex items-center gap-2">
-              {workspace.manage_url && (
-                <a
-                  href={workspace.manage_url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="pc-btn pc-btn--secondary pc-btn--sm"
-                >
-                  Manage domain on Drop <ExternalLink size={13} />
-                </a>
-              )}
-              <Button variant="ghost" size="sm" onClick={onOpenSiteTab}>
-                Open Media & Releases
-              </Button>
+                )}
+                <Button variant="ghost" size="sm" onClick={onOpenSiteTab}>
+                  Open Media &amp; Releases
+                </Button>
+              </div>
             </div>
           </div>
         </div>
@@ -300,9 +350,60 @@ export function OverviewView({
   const series = summary?.timeseries || [];
   const maxPV = Math.max(1, ...series.map((p) => p.pageviews));
   const hasFilters = Boolean(filterPath || filterCountry || filterReferrer);
+  const attachDomainPrompt = buildAttachDomainAgentPrompt(workspace);
 
   return (
     <div className="space-y-5">
+      {/* Persistent action callout when a release is published without a custom domain */}
+      {workspace && hasRelease && !workspace.custom_domain && (
+        <div className="pc-card p-4 sm:p-5 border-amber-500/40 bg-amber-500/8 space-y-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-3 max-w-2xl">
+              <AlertTriangle
+                size={18}
+                className="text-amber-700 dark:text-amber-300 shrink-0 mt-0.5"
+              />
+              <div className="space-y-1">
+                <div className="text-sm font-semibold text-[var(--pc-text)]">
+                  Release v{workspace.active_release?.version} is ready — attach a custom domain to go live
+                </div>
+                <p className="text-xs text-[var(--pc-text-muted)] leading-relaxed">
+                  Your files are stored safely, but{" "}
+                  <code className="font-mono">{appHost}</code> is reserved strictly for your
+                  private PocketContext Sites app and MCP. For security and domain accountability,
+                  PocketContext Sites never serves public websites or previews on Drop&apos;s shared
+                  app domain. Preview locally with your agent, then attach your custom domain on
+                  Drop (requires positive Drop credits) or ask your Drop-connected agent to
+                  configure DNS.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {workspace.manage_url && (
+                <a
+                  href={workspace.manage_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="pc-btn pc-btn--primary pc-btn--sm"
+                >
+                  Attach domain on Drop <ExternalLink size={13} />
+                </a>
+              )}
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() =>
+                  void copyText(attachDomainPrompt, "Drop MCP domain prompt", "domain-prompt")
+                }
+              >
+                {copiedKey === "domain-prompt" ? <Check size={13} /> : <Copy size={13} />}
+                {copiedKey === "domain-prompt" ? "Prompt copied" : "Copy agent DNS prompt"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Top status + period bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
@@ -317,9 +418,20 @@ export function OverviewView({
               {workspace.custom_domain}
               <ExternalLink size={12} className="opacity-70" />
             </a>
+          ) : workspace?.manage_url ? (
+            <a
+              href={workspace.manage_url}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-2 rounded-full border border-amber-500/40 bg-amber-500/10 px-3 py-1 text-xs font-semibold text-amber-800 dark:text-amber-300 hover:border-amber-500"
+            >
+              <span className="h-2 w-2 rounded-full bg-amber-500" />
+              Domain required to go live
+              <ExternalLink size={12} className="opacity-75" />
+            </a>
           ) : (
-            <span className="inline-flex items-center gap-2 rounded-full border border-[var(--pc-border)] px-3 py-1 text-xs text-[var(--pc-text-muted)]">
-              <Globe size={12} /> No custom domain attached
+            <span className="inline-flex items-center gap-2 rounded-full border border-amber-500/40 bg-amber-500/10 px-3 py-1 text-xs font-semibold text-amber-800 dark:text-amber-300">
+              <Globe size={12} /> Domain required to go live
             </span>
           )}
 
@@ -461,8 +573,10 @@ export function OverviewView({
           )}
         </div>
         {series.length === 0 ? (
-          <div className="h-36 flex items-center justify-center text-xs text-[var(--pc-text-muted)]">
-            Visit your live site to see real-time traffic appear here.
+          <div className="h-36 flex items-center justify-center text-xs text-[var(--pc-text-muted)] text-center px-4">
+            {workspace?.custom_domain
+              ? "Visit your live site to see real-time traffic appear here."
+              : "Attach your custom domain on Drop to go live and start collecting analytics."}
           </div>
         ) : (
           <div className="h-40 flex items-end gap-1 pt-4">

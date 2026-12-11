@@ -93,11 +93,18 @@ export interface SiteSubmission {
 }
 
 export interface WorkspaceInfo {
+  drop_app_id?: string;
   custom_domain?: string;
   drop_domain?: string;
   site_url?: string;
-  studio_url: string;
+  app_url: string;
   manage_url?: string;
+  public_status?:
+    | "live"
+    | "awaiting_release"
+    | "awaiting_custom_domain"
+    | "awaiting_release_and_domain";
+  public_serving_notice?: string;
   active_release?: SiteRelease;
   release_count: number;
   media_count: number;
@@ -109,6 +116,25 @@ export interface WorkspaceInfo {
   forms: SiteForm[];
   local_blob_bytes: number;
   local_blob_count: number;
+}
+
+export function buildEndToEndAgentPrompt(workspace: WorkspaceInfo | null): string {
+  const appRef = workspace?.drop_app_id ? ` (Drop app ${workspace.drop_app_id})` : "";
+  return [
+    "Build my static website locally and start a local preview server so I can review it in my browser first.",
+    "Once I approve, inspect my PocketContext Sites workspace (`sites_read` workspace.info and media.list) and publish it with `sites_write` (`release.publish`).",
+    `Note that the Drop URL is strictly the private PocketContext Sites app & MCP only — if no custom domain is attached yet, use the PocketContext Drop MCP${appRef} to check my credits and custom domain status, ask me which domain to use, call \`custom_domain.set\`, give me the exact DNS records to add, and verify with \`custom_domain.check\` until the site is live.`,
+  ].join(" ");
+}
+
+export function buildAttachDomainAgentPrompt(workspace: WorkspaceInfo | null): string {
+  const appRef = workspace?.drop_app_id
+    ? ` for Drop app ${workspace.drop_app_id}`
+    : "";
+  return [
+    `My PocketContext Sites release is ready${appRef}, but no custom domain is attached yet.`,
+    "Using the PocketContext Drop MCP, check my credits (`drop_read` what='credits') and custom domain status (`drop_read` what='custom_domain'), ask me which domain I want to attach, call `custom_domain.set`, give me the exact DNS records to add at my DNS provider, and run `custom_domain.check` until HTTPS is live.",
+  ].join(" ");
 }
 
 export interface AnalyticsPoint {

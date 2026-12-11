@@ -13,11 +13,11 @@ Setup, server and backups:
   ensure-running       start the server in the background unless it runs (alias: start)
   serve [--ui-dev URL] run in the foreground; optionally proxy a loopback Vite UI
   serve --headless --domain HOST [--acme-email EMAIL] [--mcp]
-                       public mode: serve studio and MCP on HOST with native
+                       public mode: serve the Sites app and MCP on HOST with native
                        HTTPS (ports 443 and 80); --mcp adds remote MCP with OAuth
   stop                 write back the database and stop the server
   status               show paths, port, lease and whether the server runs
-  open [--no-browser]  open the studio signed in (single-use link, valid 2 min)
+  open [--no-browser]  open the Sites app signed in (single-use link, valid 2 min)
   open --public        print a sign-in link for the public origin
   password [--password-stdin]
                        change the account password
@@ -32,7 +32,7 @@ Setup, server and backups:
   skill [--agent claude-code|codex|antigravity|all] [--dir DIR]
                        install the agent skill with this computer's paths
 
-Sites (reads use custom ops, SQL, and full-text search; every studio request needs a sign-in):
+Sites (reads use custom ops, SQL, and full-text search; every app request needs a sign-in):
   read OP [JSON|-]                   run a read op (workspace.info, release.list, release.get, file.get, media.list, redirects.list, analytics.summary, forms.list, submissions.list, events.list)
   write OP [JSON|-] [--idempotency-key KEY] [--agent NAME]
                                      run a write op (release.publish, release.rollback, file.put, file.patch, upload_link.create, redirect.*, form.*, submission.update, settings.update)

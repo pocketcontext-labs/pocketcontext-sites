@@ -3,6 +3,7 @@ import {
   ArrowRight,
   ChevronDown,
   ChevronRight,
+  ExternalLink,
   FileCode2,
   FileText,
   Globe,
@@ -160,13 +161,16 @@ export function SiteView({
     <div className="space-y-6">
       {/* Custom Domain Banner */}
       {!workspace?.custom_domain && (
-        <div className="pc-card p-4 flex flex-wrap items-center justify-between gap-3 bg-[var(--pc-surface-subtle)]/50">
-          <div className="flex items-center gap-2.5 text-sm">
-            <Globe size={16} className="text-[var(--pc-accent)] shrink-0" />
-            <div>
-              <div className="font-medium">No custom domain attached yet</div>
-              <div className="text-xs text-[var(--pc-text-muted)]">
-                Attach a custom domain in PocketContext Drop to serve your published releases publicly.
+        <div className="pc-card p-4 flex flex-wrap items-center justify-between gap-3 border-amber-500/40 bg-amber-500/8">
+          <div className="flex items-start gap-2.5 text-sm max-w-2xl">
+            <Globe size={16} className="text-amber-700 dark:text-amber-300 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <div className="font-semibold">Custom domain required to serve your site publicly</div>
+              <div className="text-xs text-[var(--pc-text-muted)] leading-relaxed">
+                For security and domain accountability, this Drop address is strictly your private
+                PocketContext Sites app and MCP — it never serves public static pages or previews.
+                Preview locally with your agent, then attach your custom domain in Drop Console or
+                via Drop MCP (requires positive Drop credits).
               </div>
             </div>
           </div>
@@ -177,7 +181,7 @@ export function SiteView({
               rel="noreferrer"
               className="pc-btn pc-btn--primary pc-btn--sm"
             >
-              Attach domain on Drop
+              Attach domain on Drop <ExternalLink size={13} />
             </a>
           )}
         </div>
@@ -304,9 +308,14 @@ export function SiteView({
                       <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-[var(--pc-surface-subtle)]">
                         v{rel.version}
                       </span>
-                      {rel.active && (
+                      {rel.active && workspace?.custom_domain && (
                         <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
                           Live
+                        </span>
+                      )}
+                      {rel.active && !workspace?.custom_domain && (
+                        <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                          Ready · Domain required
                         </span>
                       )}
                       {rel.status === "draft" && (
@@ -345,6 +354,12 @@ export function SiteView({
                         <div className="text-xs text-[var(--pc-text-muted)]">Loading files...</div>
                       ) : (
                         <div className="space-y-1">
+                          {!workspace?.custom_domain && (
+                            <div className="text-[11px] text-[var(--pc-text-muted)] pb-1.5 mb-1.5 border-b border-[var(--pc-border)]">
+                              Preview your HTML locally with your agent before publishing, then
+                              attach a custom domain on Drop to serve these files publicly.
+                            </div>
+                          )}
                           {files.map((f) => (
                             <div
                               key={f.id}

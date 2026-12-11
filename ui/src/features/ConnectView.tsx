@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import {
   Check,
   Copy,
+  ExternalLink,
+  Globe,
   Plug,
   Plus,
   RefreshCw,
@@ -13,7 +15,7 @@ import {
 import { api, type ConnectedApp, type ConnectionState } from "../api";
 import { message } from "../errors";
 import { Button, Switch, toast } from "../components/ui/primitives";
-import type { WorkspaceInfo } from "../sites/types";
+import { buildEndToEndAgentPrompt, type WorkspaceInfo } from "../sites/types";
 
 const CURSOR_CALLBACK_URI = "cursor://anysphere.cursor-mcp/oauth/callback";
 const SKILL_COMMAND = "./pocketcontext-sites skill";
@@ -192,6 +194,46 @@ export function ConnectView({
               <div className="text-xs text-[var(--pc-text-muted)] mt-1">{tool.desc}</div>
             </div>
           ))}
+        </div>
+      </section>
+
+      {/* Dual-MCP Publishing & Custom Domain Workflow */}
+      <section className="pc-card p-5 space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Globe size={16} className="text-[var(--pc-accent)]" />
+            <h2 className="text-base font-semibold">Custom Domain &amp; Agent Workflow</h2>
+          </div>
+          {workspace?.manage_url && (
+            <a
+              href={workspace.manage_url}
+              target="_blank"
+              rel="noreferrer"
+              className="pc-btn pc-btn--secondary pc-btn--sm"
+            >
+              Manage domain on Drop <ExternalLink size={13} />
+            </a>
+          )}
+        </div>
+        <p className="text-xs text-[var(--pc-text-muted)] leading-relaxed">
+          For domain security and accountability, PocketContext Sites serves public websites{" "}
+          <strong>exclusively on your custom domain</strong>—never on{" "}
+          <code className="font-mono">{workspace?.drop_domain || window.location.host}</code>,
+          which stays strictly private for the PocketContext Sites app and MCP. Connect your agent
+          to both{" "}
+          <strong>Sites MCP</strong> and <strong>Drop MCP</strong> to automate the full flow:
+        </p>
+        <ol className="list-decimal pl-5 text-xs text-[var(--pc-text-muted)] space-y-1">
+          <li>Build and preview your website locally on your machine until you approve it.</li>
+          <li>Publish the release to this workspace via <strong>Sites MCP</strong> (<code className="font-mono">sites_write</code>).</li>
+          <li>Attach your custom domain via <strong>Drop MCP</strong> (<code className="font-mono">custom_domain.set</code>; requires positive Drop credits) and add the returned DNS records.</li>
+          <li>Verify HTTPS activation (<code className="font-mono">custom_domain.check</code>) and visit your live custom domain.</li>
+        </ol>
+        <div className="space-y-1.5 pt-1">
+          <div className="text-xs font-semibold text-[var(--pc-text)]">
+            Starter prompt for an agent with Sites MCP + Drop MCP
+          </div>
+          <CopyBox value={buildEndToEndAgentPrompt(workspace)} label="Agent workflow prompt" />
         </div>
       </section>
 

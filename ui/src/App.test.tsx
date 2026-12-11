@@ -32,7 +32,7 @@ describe("App Drop SSO callback fragment cleanup", () => {
       drop_domain: "sites.example.test",
       custom_domain: "myportfolio.example",
       site_url: "https://myportfolio.example",
-      studio_url: "https://sites.example.test",
+      app_url: "https://sites.example.test",
       release_count: 0,
       media_count: 0,
       redirect_count: 0,
@@ -89,7 +89,7 @@ describe("App Drop SSO callback fragment cleanup", () => {
     window.history.replaceState(null, "", "/");
   });
 
-  it("clears Drop callback fragments and restores saved studio route", async () => {
+  it("clears Drop callback fragments and restores saved app route", async () => {
     rememberDropReturn("#/site");
     window.history.replaceState(null, "", "/#code=abc123&state=xyz");
     render(<App />);
@@ -104,5 +104,73 @@ describe("App Drop SSO callback fragment cleanup", () => {
     expect(
       await findByText(/Launch your site with your AI agent/i),
     ).toBeInTheDocument();
+    expect(
+      await findByText(/Custom domain required to serve your site publicly/i),
+    ).toBeInTheDocument();
+  });
+
+  it("shows domain-required warning instead of Live badge when published without a custom domain", async () => {
+    const activeRelease = {
+      id: "rel1",
+      version: 1,
+      status: "published" as const,
+      message: "Initial build",
+      file_count: 2,
+      total_bytes: 1024,
+      manifest_sha256: "abc",
+      actor: "agent",
+      created: "2026-12-11T12:00:00Z",
+      active: true,
+    };
+    vi.spyOn(api, "readWorkspaceInfo").mockResolvedValue({
+      drop_app_id: "abc123456789012",
+      drop_domain: "sites.example.test",
+      custom_domain: "",
+      site_url: "",
+      app_url: "https://sites.example.test",
+      manage_url: "https://drop.example.test/#/apps/abc123456789012?section=custom-domain",
+      public_status: "awaiting_custom_domain",
+      active_release: activeRelease,
+      release_count: 1,
+      media_count: 0,
+      redirect_count: 0,
+      unread_submissions: 0,
+      total_submissions: 0,
+      live_visitors: 0,
+      local_blob_bytes: 1024,
+      local_blob_count: 2,
+      forms: [],
+      settings: {
+        active_release_id: "rel1",
+        analytics_enabled: true,
+        analytics_inject_script: true,
+        analytics_retention_days: 30,
+        clean_urls: true,
+        resend_configured: false,
+        mcp_redirect_exceptions: [],
+        revision: 2,
+      },
+    });
+    vi.spyOn(api, "readReleases").mockResolvedValue({
+      items: [activeRelease],
+      active_release_id: "rel1",
+    });
+
+    window.history.replaceState(null, "", "/#/");
+    const overview = render(<App />);
+    expect(
+      await overview.findByText(/Release v1 is ready — attach a custom domain to go live/i),
+    ).toBeInTheDocument();
+    expect(
+      await overview.findByText(/Attach your custom domain on Drop to go live and start collecting analytics/i),
+    ).toBeInTheDocument();
+    cleanup();
+
+    window.history.replaceState(null, "", "/#/site");
+    const siteView = render(<App />);
+    expect(
+      await siteView.findByText(/Ready · Domain required/i),
+    ).toBeInTheDocument();
+    expect(siteView.queryByText(/^Live$/)).not.toBeInTheDocument();
   });
 });
