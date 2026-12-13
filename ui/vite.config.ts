@@ -43,13 +43,9 @@ export default defineConfig({
     strictPort: true,
     cors: false,
     fs: { strict: true, allow: [rootDir] },
-    hmr: publicDomain
-      ? {
-          protocol: "wss",
-          host: publicDomain,
-          clientPort: 443,
-          path: "/__ui_hmr",
-        }
+    hmr: publicDomain ? false : undefined,
+    ws: publicDomain
+      ? false
       : {
           path: "/__ui_hmr",
           clientPort: Number(process.env.POCKETCONTEXT_SITES_DEV_PORT || 8106),

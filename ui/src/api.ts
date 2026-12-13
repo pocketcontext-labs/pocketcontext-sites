@@ -500,6 +500,103 @@ export async function revokeConnectedApp(id: string): Promise<void> {
   await oauthConnectionsRequest({ id });
 }
 
+export interface WakeStatus {
+  mode: "direct" | "drop";
+  configured: boolean;
+  wake_path: string;
+  wake_host?: string;
+  subscribers_total: number;
+  wildcard_subscribers: number;
+  connected_topics: string[];
+}
+
+export interface WakeTokenResponse {
+  token: string;
+  wake_path: string;
+  wake_host?: string;
+  mode: "direct" | "drop";
+  rotatable: boolean;
+  topics?: string[];
+  queue_id: string;
+  seq: number;
+  subscribers: number;
+}
+
+export interface WakeTestResponse {
+  queue_id: string;
+  seq: number;
+  topic?: string;
+  subscribers: number;
+}
+
+export async function wakeStatus(): Promise<WakeStatus> {
+  return pb.send("/api/sites/wake-status", { method: "GET" });
+}
+
+export async function mintWakeToken(options?: {
+  rotate?: boolean;
+  topics?: string[];
+}): Promise<WakeTokenResponse> {
+  return pb.send("/api/sites/wake-token", {
+    method: "POST",
+    body: {
+      rotate: Boolean(options?.rotate),
+      topics: options?.topics ?? [],
+    },
+  });
+}
+
+export async function testWakeRing(topic?: string): Promise<WakeTestResponse> {
+  return pb.send("/api/sites/wake-test", {
+    method: "POST",
+    body: topic ? { topic } : {},
+  });
+}
+
+export interface WakeWebhookStatus {
+  enabled: boolean;
+  url_configured: boolean;
+  receiver_host?: string;
+  secret_configured: boolean;
+  topics: string[];
+  last_status?: number;
+  last_error?: string;
+  last_delivery_at?: string;
+  last_test_ok: boolean;
+  last_test_at?: string;
+}
+
+export interface WakeWebhookTestResponse {
+  ok: boolean;
+  status_code?: number;
+  error?: string;
+  tested_at: string;
+}
+
+export async function wakeWebhookStatus(): Promise<WakeWebhookStatus> {
+  return pb.send("/api/sites/wake-webhook", { method: "GET" });
+}
+
+export async function updateWakeWebhook(input: {
+  enabled?: boolean;
+  url?: string;
+  secret?: string;
+  topics?: string[];
+  clear?: boolean;
+}): Promise<WakeWebhookStatus> {
+  return pb.send("/api/sites/wake-webhook", {
+    method: "POST",
+    body: input,
+  });
+}
+
+export async function testWakeWebhook(topic?: string): Promise<WakeWebhookTestResponse> {
+  return pb.send("/api/sites/wake-webhook-test", {
+    method: "POST",
+    body: topic ? { topic } : {},
+  });
+}
+
 export async function listWorkspaceCopies(): Promise<{ copies: WorkspaceCopy[] } | null> {
   try {
     return await pb.send("/api/workspace/copies", { method: "GET" });
@@ -559,6 +656,12 @@ export const api = {
   connection,
   connectedApps,
   revokeConnectedApp,
+  wakeStatus,
+  mintWakeToken,
+  testWakeRing,
+  wakeWebhookStatus,
+  updateWakeWebhook,
+  testWakeWebhook,
   listWorkspaceCopies,
   createWorkspaceCopy,
   restoreWorkspaceCopy,

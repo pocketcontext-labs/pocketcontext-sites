@@ -147,6 +147,7 @@ func (c *PublicConfig) Route(method, path string) bool {
 		switch path {
 		case "/", "/bundle/login", "/bundle/login.js", "/api/bundle/auth-mode",
 			"/api/context/schema", "/api/realtime", "/api/sites/portable-backup",
+			"/api/sites/wake-status", "/api/sites/wake-webhook", "/.well-known/drop/wake",
 			"/_s/m.js":
 			return true
 		}
@@ -174,6 +175,10 @@ func (c *PublicConfig) Route(method, path string) bool {
 			"/api/sites/write",
 			"/api/sites/agent-write",
 			"/api/sites/media",
+			"/api/sites/wake-token",
+			"/api/sites/wake-test",
+			"/api/sites/wake-webhook",
+			"/api/sites/wake-webhook-test",
 			"/_s/e":
 			return true
 		}

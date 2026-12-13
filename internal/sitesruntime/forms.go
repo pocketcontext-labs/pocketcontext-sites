@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"github.com/pocketcontext-labs/pocketcontext-core/wakestream"
+	"github.com/pocketcontext-labs/pocketcontext-core/wakewebhook"
 )
 
 func handlePublicFormSubmission(re *core.RequestEvent, slug string, perMinLim, perHourLim *ipLimiter) error {
@@ -162,6 +164,13 @@ func handlePublicFormSubmission(re *core.RequestEvent, slug string, perMinLim, p
 	}
 
 	if spamReason == "" {
+		wakestream.Ring(re.App, formRec.Id)
+		wakewebhook.Notify(re.App, wakewebhook.Event{
+			Event:    "submission.received",
+			TopicID:  formRec.Id,
+			RecordID: subRec.Id,
+			Summary:  fmt.Sprintf("New contact message on /%s", slug),
+		})
 		if eng := getAnalyticsEngine(re.App); eng != nil {
 			eng.RecordFromRequest(re.Request, "form_submit", "form:"+slug, pagePath, "direct", "", "", "", 0, map[string]any{"form": slug})
 		}

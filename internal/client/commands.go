@@ -215,6 +215,7 @@ parsed:
 		"login":          {nil, {"password-stdin", "code-stdin"}},
 		"logout":         {nil, nil},
 		"tunnel":         {nil, {"new-address", "address-stdin"}},
+		"watch":          {{"wake-token", "topic", "runner", "mcp-server", "cmd", "cwd", "codex-thread", "tmux-target", "agy-project", "agy-conversation", "agy-mode"}, {"allow-all", "dry-run", "once"}},
 	}
 	s, known := spec[command]
 	if !known {
@@ -239,6 +240,9 @@ parsed:
 		remote = os.Getenv(appconfig.Identity.EnvPrefix + "_URL")
 	}
 	if fromFlag || remote != "" {
+		if command == "watch" {
+			return runWatchRemote(remote, a)
+		}
 		base, err := normalizeURL(remote)
 		if err != nil {
 			return err
@@ -257,6 +261,7 @@ parsed:
 		if a.has("ui-dev") && a.flags["ui-dev"] == "" {
 			return fail(2, "--ui-dev needs a loopback Vite URL")
 		}
+		sitesruntime.SetUIDevMode(a.flags["ui-dev"] != "")
 		if err := validateHTTPSArgs(a); err != nil {
 			return err
 		}
@@ -377,6 +382,8 @@ parsed:
 		return loginCode(p, a, pretty)
 	case "skill":
 		return installSkills(p.DB, p.URL(), a.flags["agent"], a.flags["dir"], pretty)
+	case "watch":
+		return runWatchLocal(p, a)
 	}
 	c, err := New(p)
 	if err != nil {

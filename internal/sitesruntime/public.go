@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"ganigeorgiev.com/pocketbase/dbx"
@@ -119,9 +120,26 @@ func bindCustomDomainGuard(e *core.ServeEvent, projectDir string) {
 	})
 }
 
+var uiDevMode atomic.Bool
+
+// SetUIDevMode permits Vite dev module paths (/src/*, /node_modules/*, /@id/*, /@fs/*)
+// on the private Studio origin ONLY during explicit --ui-dev sessions.
+func SetUIDevMode(active bool) {
+	uiDevMode.Store(active)
+}
+
 func isStudioAllowedPath(p string) bool {
 	if p == "/" || p == "/up" {
 		return true
+	}
+	if uiDevMode.Load() {
+		if p == "/index.html" ||
+			strings.HasPrefix(p, "/src/") ||
+			strings.HasPrefix(p, "/node_modules/") ||
+			strings.HasPrefix(p, "/@id/") ||
+			strings.HasPrefix(p, "/@fs/") {
+			return true
+		}
 	}
 	return strings.HasPrefix(p, "/assets/") || isReservedCustomDomainPath(p)
 }

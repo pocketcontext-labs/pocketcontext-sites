@@ -13,6 +13,8 @@ import (
 	"ganigeorgiev.com/pocketbase/pocketbase/apis"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"github.com/pocketcontext-labs/pocketcontext-core/appserver"
+	"github.com/pocketcontext-labs/pocketcontext-core/wakestream"
+	"github.com/pocketcontext-labs/pocketcontext-core/wakewebhook"
 )
 
 const portableBackupProjectStore = "sites.portable.project"
@@ -24,6 +26,18 @@ func Register(app core.App, ctx appserver.RegisterContext) error {
 	projectDir := filepath.Dir(ctx.Project.DB)
 	app.Store().Set(portableBackupProjectStore, ctx.Project)
 
+	wakeBroker := wakestream.New(wakestream.Config{
+		KeyPath:        filepath.Join(ctx.Project.Cache, "sites-wake.key"),
+		IsCustomDomain: IsCustomDomainRequest,
+	})
+	wakeBroker.Attach(app)
+
+	wakeHook := wakewebhook.New(wakewebhook.Config{
+		StorePath: filepath.Join(ctx.Project.Cache, "sites-wake-webhook.json"),
+		AppName:   "sites",
+	})
+	wakeHook.Attach(app)
+
 	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
 		eng := NewAnalyticsEngine(e.App)
 		e.App.Store().Set(analyticsEngineStoreKey, eng)
@@ -34,6 +48,12 @@ func Register(app core.App, ctx appserver.RegisterContext) error {
 
 		bindCustomDomainGuard(e, projectDir)
 		registerAuthenticatedRoutes(e, projectDir)
+		if err := wakeBroker.RegisterRoutes(e, "/api/sites"); err != nil {
+			return err
+		}
+		if err := wakeHook.RegisterRoutes(e, "/api/sites"); err != nil {
+			return err
+		}
 		registerMediaAndUploadRoutes(e, projectDir)
 		registerPortableBackupRoute(e)
 		registerInternalFlushRoute(e)

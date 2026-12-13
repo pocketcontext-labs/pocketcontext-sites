@@ -71,6 +71,9 @@ var commandHelp = map[string]helpEntry{
 	"search": {"search TERMS [--index files|submissions|media] [--limit N] [--offset N --generation G]",
 		"Full-text search across site files, contact submissions, or Media Library metadata (1-16 terms). Prints {\"query\", \"generation\", \"results\", \"hasMore\", \"nextOffset\"}.",
 		"pocketcontext-sites search \"portfolio\" --index files --limit 10"},
+	"watch": {"watch [--db PATH | --url URL] [--wake-token TOKEN] [--topic FORM_ID] [--runner claude|codex|agy|tmux|exec] [--mcp-server NAME] [--cmd CMD] [--cwd DIR] [--allow-all] [--dry-run] [--once]",
+		"Listen on the zero-wake SSE doorbell (/.well-known/drop/wake) and invoke a local agent runner whenever a visitor submits a non-spam contact form, without polling or exposing a public webhook.",
+		"pocketcontext-sites watch --url https://sites.example.store --wake-token \"$TOKEN\" --runner claude"},
 }
 
 // printHelp prints the help of one command, or the overview for "".
