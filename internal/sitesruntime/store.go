@@ -177,6 +177,7 @@ func handleRead(app core.App, r *http.Request, projectDir, op string, in map[str
 			DropDomain:   DropDomain(),
 			AppURL:       AppBaseURL(r),
 			ManageURL:    ManageURL(),
+			SupportURL:   SupportURL(),
 			Settings:     settings,
 			Forms:        []SiteForm{},
 		}

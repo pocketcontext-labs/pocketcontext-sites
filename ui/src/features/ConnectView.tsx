@@ -6,6 +6,7 @@ import {
   Eye,
   EyeOff,
   Globe,
+  LifeBuoy,
   Plug,
   Plus,
   RefreshCw,
@@ -371,16 +372,28 @@ export function ConnectView({
             <Globe size={16} className="text-[var(--pc-accent)] shrink-0" />
             <h2 className="text-base font-semibold">Custom domain</h2>
           </div>
-          {workspace?.manage_url && (
-            <a
-              href={workspace.manage_url}
-              target="_blank"
-              rel="noreferrer"
-              className="pc-btn pc-btn--secondary pc-btn--sm"
-            >
-              Manage on Drop <ExternalLink size={13} />
-            </a>
-          )}
+          <div className="flex items-center gap-2 flex-wrap">
+            {workspace?.support_url && (
+              <a
+                href={workspace.support_url}
+                target="_blank"
+                rel="noreferrer"
+                className="pc-btn pc-btn--ghost pc-btn--sm"
+              >
+                <LifeBuoy size={13} /> Help &amp; Report a bug <ExternalLink size={12} />
+              </a>
+            )}
+            {workspace?.manage_url && (
+              <a
+                href={workspace.manage_url}
+                target="_blank"
+                rel="noreferrer"
+                className="pc-btn pc-btn--secondary pc-btn--sm"
+              >
+                Manage on Drop <ExternalLink size={13} />
+              </a>
+            )}
+          </div>
         </div>
         <p className="text-xs text-[var(--pc-text-muted)] leading-relaxed">
           Public websites are served exclusively on your custom domain

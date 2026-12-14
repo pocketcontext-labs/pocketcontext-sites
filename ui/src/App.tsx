@@ -4,6 +4,7 @@ import {
   Globe,
   HardDriveDownload,
   Inbox,
+  LifeBuoy,
   LogOut,
   Menu,
   Moon,
@@ -239,6 +240,16 @@ export default function App() {
         </div>
 
         <div className="space-y-1 pt-4 border-t border-[var(--pc-border)]">
+          {workspace?.support_url && (
+            <a
+              href={workspace.support_url}
+              target="_blank"
+              rel="noreferrer"
+              className="pc-btn pc-btn--ghost pc-btn--sm w-full justify-start no-underline"
+            >
+              <LifeBuoy size={15} /> Help &amp; Bug Reports
+            </a>
+          )}
           <Button
             variant="ghost"
             size="sm"

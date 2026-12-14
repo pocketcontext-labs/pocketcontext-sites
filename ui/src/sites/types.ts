@@ -99,6 +99,7 @@ export interface WorkspaceInfo {
   site_url?: string;
   app_url: string;
   manage_url?: string;
+  support_url?: string;
   public_status?:
     | "live"
     | "awaiting_release"

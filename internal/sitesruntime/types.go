@@ -145,6 +145,7 @@ type WorkspaceInfo struct {
 	SiteURL             string       `json:"site_url,omitempty"`
 	AppURL              string       `json:"app_url"`
 	ManageURL           string       `json:"manage_url,omitempty"`
+	SupportURL          string       `json:"support_url,omitempty"`
 	PublicStatus        string       `json:"public_status"`
 	PublicServingNotice string       `json:"public_serving_notice,omitempty"`
 	ActiveRelease       *SiteRelease `json:"active_release,omitempty"`
@@ -184,6 +185,10 @@ func DropDomain() string {
 
 func ManageURL() string {
 	return strings.TrimSpace(os.Getenv("DROP_APP_MANAGE_URL"))
+}
+
+func SupportURL() string {
+	return strings.TrimSpace(os.Getenv("DROP_APP_SUPPORT_URL"))
 }
 
 // IsCustomDomainRequest reports whether the request arrived on DROP_CUSTOM_DOMAIN.
