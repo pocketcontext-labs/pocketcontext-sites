@@ -287,7 +287,7 @@ parsed:
 			}
 			if opts.Hosted {
 				if custom := sitesruntime.CustomDomain(); custom != "" && custom != strings.ToLower(opts.HTTPSDomain) {
-					opts.AdditionalDomains = append(opts.AdditionalDomains, custom)
+					opts.PublicOnlyDomains = append(opts.PublicOnlyDomains, custom)
 				}
 			}
 			appconfig.MarkPublicServing()

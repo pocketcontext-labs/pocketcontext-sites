@@ -111,9 +111,9 @@ func serveDropBackend(ctx context.Context, mode string, submitCode func(string) 
 	if domain == "" {
 		domain = os.Getenv("POCKETCONTEXT_DOMAIN")
 	}
-	var additionalDomains []string
-	if custom := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(os.Getenv("DROP_CUSTOM_DOMAIN")), ".")); custom != "" && custom != domain {
-		additionalDomains = append(additionalDomains, custom)
+	var publicOnlyDomains []string
+	if custom := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(os.Getenv("DROP_CUSTOM_DOMAIN")), ".")); custom != "" && !strings.EqualFold(custom, domain) {
+		publicOnlyDomains = append(publicOnlyDomains, custom)
 	}
 	identityRaw := os.Getenv("DROP_IDENTITY_LOGIN")
 	if identityRaw == "" {
@@ -125,14 +125,9 @@ func serveDropBackend(ctx context.Context, mode string, submitCode func(string) 
 	if err != nil {
 		return err
 	}
-	if identityLogin != nil {
-		for _, extra := range additionalDomains {
-			identityLogin.AdditionalRedirectURLs = append(identityLogin.AdditionalRedirectURLs, "https://"+extra+"/")
-		}
-	}
 	return appserver.ServeContext(ctx, p, appserver.ServeOptions{
 		Hosted: true, Headless: true, MCP: true, MCPHandler: newMCPHandler,
-		HTTPSDomain: domain, AdditionalDomains: additionalDomains, HostedHTTPAddress: addr, HostedProxy: proxy,
+		HTTPSDomain: domain, PublicOnlyDomains: publicOnlyDomains, HostedHTTPAddress: addr, HostedProxy: proxy,
 		HostedConfig: &appserver.HostedConfig{
 			IdentityLogin:     identityLogin,
 			IdentityLoginPath: "/api/drop/sign-in",
