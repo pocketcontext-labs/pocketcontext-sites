@@ -2,8 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import {
   Archive,
   Bell,
-  CheckCheck,
   Copy,
+  Inbox,
   Mail,
   Plus,
   RefreshCw,
@@ -15,6 +15,74 @@ import { message } from "../errors";
 import { Button, Switch, toast } from "../components/ui/primitives";
 import type { SiteForm, SiteSubmission } from "../sites/types";
 
+type MailboxTab = "inbox" | "all_mail" | "spam";
+
+const TRACKING_KEYS = new Set([
+  "utm_source",
+  "utm_medium",
+  "utm_campaign",
+  "utm_content",
+  "utm_term",
+  "gclid",
+  "fbclid",
+  "referrer",
+]);
+
+const FIELD_PRIORITY: Record<string, number> = {
+  message: 1,
+  notes: 2,
+  body: 3,
+  comment: 4,
+  inquiry: 5,
+  subject: 6,
+  main_problem: 10,
+  business_name: 11,
+  business_type: 12,
+  property_count: 13,
+  phone: 14,
+  name: 20,
+  email: 21,
+};
+
+function formatFieldLabel(key: string): string {
+  return key.replace(/[_-]+/g, " ").trim();
+}
+
+function partitionPayload(payload: Record<string, unknown> | undefined) {
+  const entries = Object.entries(payload || {}).filter(([, v]) => {
+    if (v === null || v === undefined) return false;
+    if (typeof v === "string" && v.trim() === "") return false;
+    return true;
+  });
+
+  const primary: [string, unknown][] = [];
+  const tracking: [string, unknown][] = [];
+  let privacyAccepted = false;
+
+  for (const [k, v] of entries) {
+    const lk = k.toLowerCase();
+    if (lk === "privacy_consent") {
+      privacyAccepted = true;
+      continue;
+    }
+    if (TRACKING_KEYS.has(lk)) {
+      tracking.push([k, v]);
+    } else {
+      primary.push([k, v]);
+    }
+  }
+
+  primary.sort(([a], [b]) => {
+    const pa = FIELD_PRIORITY[a.toLowerCase()] ?? 50;
+    const pb = FIELD_PRIORITY[b.toLowerCase()] ?? 50;
+    if (pa !== pb) return pa - pb;
+    return a.localeCompare(b);
+  });
+
+  tracking.sort(([a], [b]) => a.localeCompare(b));
+  return { primary, tracking, privacyAccepted };
+}
+
 export function InboxView({
   onUnreadChange,
 }: {
@@ -23,7 +91,7 @@ export function InboxView({
   const [forms, setForms] = useState<SiteForm[]>([]);
   const [submissions, setSubmissions] = useState<SiteSubmission[]>([]);
   const [selectedId, setSelectedId] = useState<string>("");
-  const [statusFilter, setStatusFilter] = useState<string>("inbox");
+  const [statusFilter, setStatusFilter] = useState<MailboxTab>("inbox");
   const [formFilter, setFormFilter] = useState<string>("");
   const [loading, setLoading] = useState(false);
   const [showConfig, setShowConfig] = useState(false);
@@ -45,37 +113,59 @@ export function InboxView({
         api.readForms(),
         api.readSubmissions({
           form_slug: formFilter || undefined,
-          status: statusFilter === "inbox" ? "" : statusFilter,
+          status: statusFilter,
           limit: 100,
         }),
       ]);
+      const nextItems = sRes.items || [];
       setForms(fRes.items || []);
-      setSubmissions(sRes.items || []);
-      if (!selectedId && sRes.items && sRes.items.length > 0) {
-        setSelectedId(sRes.items[0].id);
-      }
+      setSubmissions(nextItems);
+      setSelectedId((prev) => {
+        if (prev && nextItems.some((item) => item.id === prev)) return prev;
+        return nextItems[0]?.id || "";
+      });
     } catch (e) {
       toast({ title: "Could not load inbox", description: message(e) });
     } finally {
       setLoading(false);
     }
-  }, [formFilter, statusFilter, selectedId]);
+  }, [formFilter, statusFilter]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const selected = submissions.find((s) => s.id === selectedId) || submissions[0] || null;
+  const selected =
+    submissions.find((s) => s.id === selectedId) || submissions[0] || null;
+
+  const handleSelectSubmission = async (sub: SiteSubmission) => {
+    setSelectedId(sub.id);
+    if (sub.status === "unread") {
+      setSubmissions((prev) =>
+        prev.map((item) =>
+          item.id === sub.id ? { ...item, status: "read" } : item,
+        ),
+      );
+      try {
+        await api.updateSubmissionStatus(sub.id, "read");
+        await onUnreadChange();
+      } catch (e) {
+        toast({ title: "Could not mark as read", description: message(e) });
+        await load();
+      }
+    }
+  };
 
   const setStatus = async (
     id: string,
     status: "unread" | "read" | "archived" | "spam",
+    toastLabel?: string,
   ) => {
     try {
       await api.updateSubmissionStatus(id, status);
       await load();
       await onUnreadChange();
-      toast({ title: `Marked as ${status}` });
+      toast({ title: toastLabel || `Marked as ${status}` });
     } catch (e) {
       toast({ title: "Update failed", description: message(e) });
     }
@@ -137,20 +227,26 @@ export function InboxView({
   <button type="submit">Send message</button>
 </form>`;
 
+  const payloadView = selected ? partitionPayload(selected.payload) : null;
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          {[
-            { id: "inbox", label: "Inbox" },
-            { id: "unread", label: "Unread" },
-            { id: "archived", label: "Archived" },
-            { id: "spam", label: "Spam" },
-          ].map((tab) => (
+          {(
+            [
+              { id: "inbox", label: "Inbox" },
+              { id: "all_mail", label: "All Mail" },
+              { id: "spam", label: "Spam" },
+            ] as const
+          ).map((tab) => (
             <button
               key={tab.id}
               type="button"
-              onClick={() => setStatusFilter(tab.id)}
+              onClick={() => {
+                setSelectedId("");
+                setStatusFilter(tab.id);
+              }}
               className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition ${
                 statusFilter === tab.id
                   ? "border-[var(--pc-accent)] bg-[var(--pc-accent)]/12 text-[var(--pc-accent)]"
@@ -305,35 +401,50 @@ export function InboxView({
         </div>
       )}
 
-      {/* Master-detail inbox */}
+      {/* Master-detail Gmail-style inbox */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <div className="lg:col-span-5 pc-card divide-y divide-[var(--pc-border)] overflow-hidden">
           {submissions.length === 0 ? (
             <div className="p-8 text-center space-y-1.5">
               <Mail size={22} className="mx-auto text-[var(--pc-text-muted)]" />
-              <div className="text-sm font-medium">No messages yet</div>
+              <div className="text-sm font-medium">
+                {statusFilter === "inbox"
+                  ? "Inbox zero"
+                  : statusFilter === "spam"
+                    ? "No spam messages"
+                    : "No messages yet"}
+              </div>
               <div className="text-xs text-[var(--pc-text-muted)]">
-                Submissions sent to <code className="font-mono">POST /_s/forms/contact</code> appear here immediately.
+                {statusFilter === "inbox"
+                  ? "All messages have been archived. View them anytime in All Mail."
+                  : <>Submissions sent to <code className="font-mono">POST /_s/forms/contact</code> appear here immediately.</>}
               </div>
             </div>
           ) : (
             submissions.map((sub) => {
               const active = selected?.id === sub.id;
+              const isUnread = sub.status === "unread";
               return (
                 <button
                   key={sub.id}
                   type="button"
-                  onClick={() => setSelectedId(sub.id)}
+                  onClick={() => void handleSelectSubmission(sub)}
                   className={`w-full text-left p-3.5 transition hover:bg-[var(--pc-surface-subtle)] ${
                     active ? "bg-[var(--pc-accent)]/8" : ""
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
-                      {sub.status === "unread" && (
+                      {isUnread && (
                         <span className="h-2 w-2 rounded-full bg-[var(--pc-accent)] shrink-0" />
                       )}
-                      <span className="text-sm font-semibold truncate">
+                      <span
+                        className={`text-sm truncate ${
+                          isUnread
+                            ? "font-semibold text-[var(--pc-text)]"
+                            : "font-medium text-[var(--pc-text-muted)]"
+                        }`}
+                      >
                         {sub.sender_name || sub.sender_email || "Anonymous"}
                       </span>
                     </div>
@@ -341,7 +452,13 @@ export function InboxView({
                       {sub.created.slice(0, 16).replace("T", " ")}
                     </span>
                   </div>
-                  <div className="text-xs text-[var(--pc-text-muted)] truncate mt-1">
+                  <div
+                    className={`text-xs truncate mt-1 ${
+                      isUnread
+                        ? "text-[var(--pc-text)] font-medium"
+                        : "text-[var(--pc-text-muted)]"
+                    }`}
+                  >
                     {sub.summary || "(empty message)"}
                   </div>
                   <div className="flex items-center gap-2 mt-1.5 text-[11px] text-[var(--pc-text-muted)]">
@@ -349,6 +466,11 @@ export function InboxView({
                       /{sub.form_slug}
                     </span>
                     {sub.country && sub.country !== "XX" && <span>{sub.country}</span>}
+                    {statusFilter === "all_mail" && sub.status === "archived" && (
+                      <span className="rounded border border-[var(--pc-border)] px-1.5 py-0.5 text-[10px]">
+                        Archived
+                      </span>
+                    )}
                   </div>
                 </button>
               );
@@ -357,7 +479,7 @@ export function InboxView({
         </div>
 
         <div className="lg:col-span-7 pc-card p-5">
-          {!selected ? (
+          {!selected || !payloadView ? (
             <div className="py-12 text-center text-xs text-[var(--pc-text-muted)]">
               Select a message to inspect its details.
             </div>
@@ -390,41 +512,65 @@ export function InboxView({
                     )}
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5">
-                  {selected.status !== "read" && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {selected.status === "spam" ? (
                     <Button
                       variant="secondary"
                       size="sm"
-                      onClick={() => void setStatus(selected.id, "read")}
+                      onClick={() => void setStatus(selected.id, "unread", "Moved to Inbox")}
                     >
-                      <CheckCheck size={14} /> Read
+                      <Inbox size={14} /> Not spam
                     </Button>
+                  ) : (
+                    <>
+                      {selected.status === "archived" ? (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => void setStatus(selected.id, "read", "Moved to Inbox")}
+                        >
+                          <Inbox size={14} /> Move to Inbox
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => void setStatus(selected.id, "archived", "Archived")}
+                        >
+                          <Archive size={14} /> Archive
+                        </Button>
+                      )}
+                      {selected.status !== "unread" && (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() =>
+                            void setStatus(selected.id, "unread", "Marked as unread")
+                          }
+                        >
+                          <Mail size={14} /> Mark as unread
+                        </Button>
+                      )}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => void setStatus(selected.id, "spam", "Marked as spam")}
+                      >
+                        <ShieldAlert size={14} /> Spam
+                      </Button>
+                    </>
                   )}
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => void setStatus(selected.id, "archived")}
-                  >
-                    <Archive size={14} /> Archive
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => void setStatus(selected.id, "spam")}
-                  >
-                    <ShieldAlert size={14} /> Spam
-                  </Button>
                 </div>
               </div>
 
               <div className="space-y-2.5">
-                {Object.entries(selected.payload || {}).map(([k, v]) => (
+                {payloadView.primary.map(([k, v]) => (
                   <div
                     key={k}
                     className="rounded-lg bg-[var(--pc-surface-subtle)]/60 p-3 space-y-1"
                   >
                     <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--pc-text-muted)]">
-                      {k}
+                      {formatFieldLabel(k)}
                     </div>
                     <div className="text-sm whitespace-pre-wrap break-words">
                       {typeof v === "string" ? v : JSON.stringify(v)}
@@ -432,6 +578,35 @@ export function InboxView({
                   </div>
                 ))}
               </div>
+
+              {payloadView.tracking.length > 0 && (
+                <div className="pt-2 border-t border-[var(--pc-border)] space-y-2">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--pc-text-muted)]">
+                    Campaign & Source
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {payloadView.tracking.map(([k, v]) => (
+                      <div
+                        key={k}
+                        className="rounded-lg border border-[var(--pc-border)] bg-[var(--pc-surface)] px-3 py-2 space-y-0.5"
+                      >
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--pc-text-muted)]">
+                          {formatFieldLabel(k)}
+                        </div>
+                        <div className="text-xs font-mono break-all text-[var(--pc-text)]">
+                          {typeof v === "string" ? v : JSON.stringify(v)}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {payloadView.privacyAccepted && (
+                <div className="text-[11px] text-[var(--pc-text-muted)] pt-1">
+                  Privacy consent: accepted
+                </div>
+              )}
             </div>
           )}
         </div>

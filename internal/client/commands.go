@@ -191,7 +191,7 @@ parsed:
 		return nil
 	}
 	spec := map[string][2][]string{
-		"serve":          {{"ui-dev", "port", "domain", "acme-email", "dev-http-address"}, {"take-over", "tcp-only", "headless", "mcp", "hosted", "hosted-init", "hosted-restore", "public-ui-dev"}},
+		"serve":          {{"ui-dev", "port", "domain", "acme-email", "dev-http-address", "preview-host", "preview-addr"}, {"take-over", "tcp-only", "headless", "mcp", "hosted", "hosted-init", "hosted-restore", "public-ui-dev"}},
 		"start":          {nil, {"take-over"}},
 		"ensure-running": {nil, {"take-over"}},
 		"stop":           {nil, nil},
@@ -266,6 +266,9 @@ parsed:
 			return err
 		}
 		if a.has("domain") {
+			if a.has("preview-host") || a.has("preview-addr") {
+				return fail(2, "--preview-host is local-only and cannot be combined with --domain, --headless, --hosted, --mcp, or --ui-dev")
+			}
 			opts := appserver.ServeOptions{
 				TakeOver:       a.bools["take-over"],
 				UIDev:          a.flags["ui-dev"],
@@ -292,7 +295,17 @@ parsed:
 		}
 		// Without --domain the CLI always uses TCP on loopback; this keeps a private
 		// socket and any public listener out. --tcp-only is what EnsureRunning passes.
-		return appserver.Serve(p, appserver.ServeOptions{TakeOver: a.bools["take-over"], UIDev: a.flags["ui-dev"], TCPOnly: true})
+		previewCfg, err := parsePreviewConfig(a, p.Config.Port)
+		if err != nil {
+			return err
+		}
+		opts := appserver.ServeOptions{TakeOver: a.bools["take-over"], UIDev: a.flags["ui-dev"], TCPOnly: true}
+		if previewCfg != nil {
+			sitesruntime.SetLocalPreviewHost(previewCfg.Host)
+			defer sitesruntime.SetLocalPreviewHost("")
+			opts.Service = startSingleOriginPreviewService(p, previewCfg)
+		}
+		return appserver.Serve(p, opts)
 	case "start", "ensure-running":
 		if err := ensureLocalTCP(p, appserver.StartOptions{TCP: true, TakeOver: a.bools["take-over"]}); err != nil {
 			return fail(1, "%v", err)

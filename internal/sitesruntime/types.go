@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 )
 
 const (
@@ -191,10 +192,28 @@ func SupportURL() string {
 	return strings.TrimSpace(os.Getenv("DROP_APP_SUPPORT_URL"))
 }
 
-// IsCustomDomainRequest reports whether the request arrived on DROP_CUSTOM_DOMAIN.
+var localPreviewHost atomic.Value
+
+// SetLocalPreviewHost enables single-origin local preview routing for one
+// explicit preview hostname (foreground local `serve --preview-host` only).
+// When set and DROP_CUSTOM_DOMAIN is empty, requests on localhost:<port> are
+// treated as public static-site requests while 127.0.0.1:<port> stays private
+// for CLI and authenticated Admin APIs.
+func SetLocalPreviewHost(host string) {
+	clean := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	localPreviewHost.Store(clean)
+}
+
+// LocalPreviewHost returns the active local preview hostname, or "".
+func LocalPreviewHost() string {
+	v, _ := localPreviewHost.Load().(string)
+	return v
+}
+
+// IsCustomDomainRequest reports whether the request arrived on DROP_CUSTOM_DOMAIN
+// (or on localhost during an explicit local --preview-host session).
 func IsCustomDomainRequest(r *http.Request) bool {
-	custom := CustomDomain()
-	if custom == "" || r == nil {
+	if r == nil {
 		return false
 	}
 	host := strings.ToLower(strings.TrimSpace(r.Host))
@@ -202,7 +221,10 @@ func IsCustomDomainRequest(r *http.Request) bool {
 		host = host[:idx]
 	}
 	host = strings.TrimSuffix(host, ".")
-	return host == custom
+	if custom := CustomDomain(); custom != "" {
+		return host == custom
+	}
+	return LocalPreviewHost() != "" && host == "localhost"
 }
 
 func AppBaseURL(r *http.Request) string {

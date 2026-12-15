@@ -183,6 +183,14 @@ func handleRead(app core.App, r *http.Request, projectDir, op string, in map[str
 		}
 		if info.CustomDomain != "" {
 			info.SiteURL = "https://" + info.CustomDomain
+		} else if preview := LocalPreviewHost(); preview != "" {
+			scheme := "https"
+			if preview == "localhost" || preview == "127.0.0.1" {
+				scheme = "http"
+			}
+			info.CustomDomain = preview
+			info.SiteURL = scheme + "://" + preview
+			info.AppURL = info.SiteURL + "/_/"
 		}
 		if settings.ActiveReleaseID != "" {
 			if rec, err := app.FindRecordById("site_releases", settings.ActiveReleaseID); err == nil {
@@ -358,12 +366,18 @@ func handleRead(app core.App, r *http.Request, projectDir, op string, in map[str
 			clauses = append(clauses, "form_slug = {:slug}")
 			params["slug"] = formSlug
 		}
-		if status != "" && status != "all" {
+		switch status {
+		case "inbox":
+			// Active inbox shows unread + read messages (excludes archived and spam).
+			clauses = append(clauses, "status != 'spam' && status != 'archived'")
+		case "", "all_mail":
+			// All Mail / default view hides spam while showing active + archived messages.
+			clauses = append(clauses, "status != 'spam'")
+		case "all":
+			// Explicit "all" returns every submission including spam.
+		default:
 			clauses = append(clauses, "status = {:st}")
 			params["st"] = status
-		} else if status == "" {
-			// Default inbox view hides spam unless explicitly requested.
-			clauses = append(clauses, "status != 'spam'")
 		}
 		filter := strings.Join(clauses, " && ")
 		recs, err := app.FindRecordsByFilter("site_submissions", filter, "-created", limit, offset, params)

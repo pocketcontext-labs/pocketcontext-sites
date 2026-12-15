@@ -234,7 +234,14 @@ export default function App() {
       <aside className="hidden md:flex md:w-60 md:flex-col border-r border-[var(--pc-border)] bg-[var(--pc-surface)] p-4 justify-between shrink-0">
         <div className="space-y-6">
           <div className="px-1">
-            <Brand />
+            <button
+              type="button"
+              onClick={() => navigate("overview")}
+              aria-label="PocketContext Sites home"
+              className="text-left bg-transparent border-0 p-0 cursor-pointer rounded-lg hover:opacity-85 transition-opacity focus-visible:outline-2 focus-visible:outline-[var(--pc-accent)] focus-visible:outline-offset-2"
+            >
+              <Brand />
+            </button>
           </div>
           {renderNav()}
         </div>
@@ -285,7 +292,14 @@ export default function App() {
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Mobile header */}
         <header className="md:hidden flex items-center justify-between px-4 py-3 border-b border-[var(--pc-border)] bg-[var(--pc-surface)]">
-          <Brand />
+          <button
+            type="button"
+            onClick={() => navigate("overview")}
+            aria-label="PocketContext Sites home"
+            className="text-left bg-transparent border-0 p-0 cursor-pointer rounded-lg hover:opacity-85 transition-opacity focus-visible:outline-2 focus-visible:outline-[var(--pc-accent)] focus-visible:outline-offset-2"
+          >
+            <Brand />
+          </button>
           <Button
             variant="ghost"
             size="icon"
