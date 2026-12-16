@@ -107,7 +107,9 @@ func TestHostedCustomDomainTwoOriginIsolation(t *testing.T) {
 			"message": "Launch",
 			"files": [
 				{"path": "/index.html", "content": "<!doctype html><html><head><title>Customer</title></head><body><h1>Public Home</h1></body></html>"},
-				{"path": "/about.html", "content": "<!doctype html><html><head><title>About</title></head><body><h1>About Us</h1></body></html>"}
+				{"path": "/about.html", "content": "<!doctype html><html><head><title>About</title></head><body><h1>About Us</h1></body></html>"},
+				{"path": "/docs/index.html", "content": "<!doctype html><html><head><title>Docs</title></head><body><h1>Docs Directory</h1></body></html>"},
+				{"path": "/404.html", "content": "<!doctype html><html><head><title>Not Found</title></head><body><h1>Custom 404</h1></body></html>"}
 			]
 		}
 	}`
@@ -121,7 +123,24 @@ func TestHostedCustomDomainTwoOriginIsolation(t *testing.T) {
 		t.Fatalf("publish release failed: %d %s", pubW.Code, pubW.Body.String())
 	}
 
-	// 1. Custom domain serves the published static site and /_s/m.js, never Studio UI.
+	// Configure exact and wildcard trailing-slash redirects.
+	for _, rBody := range []string{
+		`{"op":"redirect.upsert","input":{"source_path":"/guide/","destination":"/docs/","status_code":301}}`,
+		`{"op":"redirect.upsert","input":{"source_path":"/use-cases/*","destination":"/docs/","status_code":301}}`,
+	} {
+		rReq := httptest.NewRequest(http.MethodPost, "https://"+primaryDomain+"/api/sites/write", strings.NewReader(rBody))
+		rReq.Host = primaryDomain
+		rReq.Header.Set("Content-Type", "application/json")
+		rReq.Header.Set("Authorization", token)
+		rW := httptest.NewRecorder()
+		ts.Public().ServeHTTP(rW, rReq)
+		if rW.Code != http.StatusOK {
+			t.Fatalf("redirect upsert failed: %d %s", rW.Code, rW.Body.String())
+		}
+	}
+
+	// 1. Custom domain serves the published static site (including trailing-slash directory URLs,
+	//    trailing-slash redirects, custom 404.html, and /_s/m.js), never Studio UI.
 	homeW := httptest.NewRecorder()
 	homeReq := httptest.NewRequest(http.MethodGet, "https://"+customDomain+"/", nil)
 	homeReq.Host = customDomain
@@ -136,6 +155,34 @@ func TestHostedCustomDomainTwoOriginIsolation(t *testing.T) {
 	ts.Public().ServeHTTP(aboutW, aboutReq)
 	if aboutW.Code != http.StatusOK || !strings.Contains(aboutW.Body.String(), "About Us") {
 		t.Fatalf("custom domain /about: code=%d body=%q", aboutW.Code, aboutW.Body.String())
+	}
+
+	for _, dirPath := range []string{"/docs", "/docs/"} {
+		dirW := httptest.NewRecorder()
+		dirReq := httptest.NewRequest(http.MethodGet, "https://"+customDomain+dirPath, nil)
+		dirReq.Host = customDomain
+		ts.Public().ServeHTTP(dirW, dirReq)
+		if dirW.Code != http.StatusOK || !strings.Contains(dirW.Body.String(), "Docs Directory") {
+			t.Fatalf("custom domain %s: code=%d body=%q", dirPath, dirW.Code, dirW.Body.String())
+		}
+	}
+
+	for _, redirPath := range []string{"/guide/", "/use-cases/", "/use-cases/foo"} {
+		rdW := httptest.NewRecorder()
+		rdReq := httptest.NewRequest(http.MethodGet, "https://"+customDomain+redirPath, nil)
+		rdReq.Host = customDomain
+		ts.Public().ServeHTTP(rdW, rdReq)
+		if rdW.Code != http.StatusMovedPermanently || rdW.Header().Get("Location") != "/docs/" {
+			t.Fatalf("custom domain redirect %s: code=%d loc=%q", redirPath, rdW.Code, rdW.Header().Get("Location"))
+		}
+	}
+
+	missW := httptest.NewRecorder()
+	missReq := httptest.NewRequest(http.MethodGet, "https://"+customDomain+"/missing/", nil)
+	missReq.Host = customDomain
+	ts.Public().ServeHTTP(missW, missReq)
+	if missW.Code != http.StatusNotFound || !strings.Contains(missW.Body.String(), "Custom 404") {
+		t.Fatalf("custom domain /missing/: code=%d body=%q", missW.Code, missW.Body.String())
 	}
 
 	mjsW := httptest.NewRecorder()
@@ -172,6 +219,9 @@ func TestHostedCustomDomainTwoOriginIsolation(t *testing.T) {
 		{http.MethodGet, "/api/bundle/auth-mode", ""},
 		{http.MethodGet, "/api/bundle/instance", ""},
 		{http.MethodGet, "/api/context/maintenance", ""},
+		{http.MethodGet, "/api/context/maintenance/", ""},
+		{http.MethodGet, "/mcp/", ""},
+		{http.MethodGet, "/docs//", ""},
 		{http.MethodPost, "/api/sites/read", `{"op":"workspace.info"}`},
 		{http.MethodGet, "/api/drop/sign-in", ""},
 		{http.MethodPost, "/api/drop/sign-in", `{"code":"a","state":"b"}`},

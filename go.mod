@@ -14,7 +14,7 @@ require (
 	github.com/mattn/go-sqlite3 v1.14.52
 	github.com/mdlayher/socket v0.5.1
 	github.com/modelcontextprotocol/go-sdk v1.7.0
-	github.com/pocketcontext-labs/pocketcontext-core v0.5.1
+	github.com/pocketcontext-labs/pocketcontext-core v0.5.2
 	github.com/tailscale/tailcat v0.7.0
 	golang.org/x/image v0.47.0
 	golang.org/x/sys v0.49.0
