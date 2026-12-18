@@ -108,20 +108,23 @@ type SiteRedirect struct {
 }
 
 type SiteForm struct {
-	ID                  string `json:"id"`
-	Slug                string `json:"slug"`
-	Name                string `json:"name"`
-	Enabled             bool   `json:"enabled"`
-	HoneypotField       string `json:"honeypot_field"`
-	MinSubmitMs         int    `json:"min_submit_ms"`
-	SuccessRedirect     string `json:"success_redirect,omitempty"`
-	WebhookConfigured   bool   `json:"webhook_configured"`
-	NotifyWebhookFormat string `json:"notify_webhook_format"`
-	NotifyEmailTo       string `json:"notify_email_to,omitempty"`
-	EndpointPath        string `json:"endpoint_path"`
-	SubmissionsCount    int    `json:"submissions_count,omitempty"`
-	UnreadCount         int    `json:"unread_count,omitempty"`
-	Created             string `json:"created"`
+	ID                  string   `json:"id"`
+	Slug                string   `json:"slug"`
+	Name                string   `json:"name"`
+	Enabled             bool     `json:"enabled"`
+	HoneypotField       string   `json:"honeypot_field"`
+	MinSubmitMs         int      `json:"min_submit_ms"`
+	RequireChallenge    bool     `json:"require_challenge"`
+	BlockedDomains      []string `json:"blocked_domains,omitempty"`
+	SuccessRedirect     string   `json:"success_redirect,omitempty"`
+	WebhookConfigured   bool     `json:"webhook_configured"`
+	NotifyWebhookFormat string   `json:"notify_webhook_format"`
+	NotifyEmailTo       string   `json:"notify_email_to,omitempty"`
+	EndpointPath        string   `json:"endpoint_path"`
+	ChallengePath       string   `json:"challenge_path"`
+	SubmissionsCount    int      `json:"submissions_count,omitempty"`
+	UnreadCount         int      `json:"unread_count,omitempty"`
+	Created             string   `json:"created"`
 }
 
 type SiteSubmission struct {

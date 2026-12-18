@@ -28,8 +28,9 @@ import (
 const defaultPreviewAddr = "127.0.0.1:8108"
 
 var (
-	previewFormPath   = regexp.MustCompile(`^/_s/forms/[a-z0-9]+(?:-[a-z0-9]+)*$`)
-	previewUploadPath = regexp.MustCompile(`^/api/sites/upload/[A-Za-z0-9_-]{32}$`)
+	previewFormPath          = regexp.MustCompile(`^/_s/forms/[a-z0-9]+(?:-[a-z0-9]+)*$`)
+	previewFormChallengePath = regexp.MustCompile(`^/_s/forms/[a-z0-9]+(?:-[a-z0-9]+)*/challenge$`)
+	previewUploadPath        = regexp.MustCompile(`^/api/sites/upload/[A-Za-z0-9_-]{32}$`)
 	previewMediaPath  = regexp.MustCompile(`^/api/sites/media/[A-Za-z0-9_-]{1,64}$`)
 	previewBlobPath   = regexp.MustCompile(`^/api/sites/blob/[0-9a-f]{64}$`)
 )
@@ -237,10 +238,11 @@ func newSingleOriginPreviewHandler(cfg *previewConfig, projectPort int) (http.Ha
 			return
 		}
 
-		// 4. First-party public site endpoints (/_s/m.js, POST /_s/e, POST /_s/forms/{slug})
+		// 4. First-party public site endpoints (/_s/m.js, POST /_s/e, GET /_s/forms/{slug}/challenge, POST /_s/forms/{slug})
 		if reqPath == "/_s" || strings.HasPrefix(reqPath, "/_s/") {
 			allowed := (reqPath == "/_s/m.js" && (r.Method == http.MethodGet || r.Method == http.MethodHead)) ||
 				(reqPath == "/_s/e" && r.Method == http.MethodPost) ||
+				(previewFormChallengePath.MatchString(reqPath) && r.Method == http.MethodGet) ||
 				(previewFormPath.MatchString(reqPath) && r.Method == http.MethodPost)
 			if !allowed {
 				w.Header().Set("Cache-Control", "no-store")

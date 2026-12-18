@@ -11,13 +11,20 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"github.com/pocketcontext-labs/pocketcontext-core/wakestream"
 	"github.com/pocketcontext-labs/pocketcontext-core/wakewebhook"
+)
+
+var (
+	bbcodeLinkRe = regexp.MustCompile(`(?i)\[(?:url|link)(?:=[^\]]*)?\]`)
+	rawURLRe     = regexp.MustCompile(`(?i)https?://[^\s"'<>\]\)]+`)
 )
 
 func handlePublicFormSubmission(re *core.RequestEvent, slug string, perMinLim, perHourLim *ipLimiter) error {
@@ -74,15 +81,34 @@ func handlePublicFormSubmission(re *core.RequestEvent, slug string, perMinLim, p
 	if honeypotName == "" {
 		honeypotName = "_hp"
 	}
+	challengeToken := ""
+	if rawC, ok := fields["_challenge"]; ok && rawC != nil {
+		challengeToken = strings.TrimSpace(fmt.Sprint(rawC))
+	}
+	challengeSolution := ""
+	if rawS, ok := fields["_solution"]; ok && rawS != nil {
+		challengeSolution = strings.TrimSpace(fmt.Sprint(rawS))
+	}
+	rawT, hasT := fields["_t"]
+
 	spamReason := ""
 	if hpVal := strings.TrimSpace(fmt.Sprint(fields[honeypotName])); fields[honeypotName] != nil && hpVal != "" {
 		spamReason = "honeypot"
 	}
-	if spamReason == "" && formRec.GetInt("min_submit_ms") > 0 {
-		if rawT, ok := fields["_t"]; ok {
+	if spamReason == "" {
+		if challengeToken != "" || challengeSolution != "" {
+			spamReason = verifyFormChallenge(re.App, slug, challengeToken, challengeSolution, formRec.GetInt("min_submit_ms"), time.Now().UTC())
+		} else if formRec.GetBool("require_challenge") {
+			spamReason = "challenge_missing"
+		} else if formRec.GetInt("min_submit_ms") > 0 && hasT {
 			if ms, err := strconv.ParseInt(strings.TrimSpace(fmt.Sprint(rawT)), 10, 64); err == nil && ms >= 0 && ms < int64(formRec.GetInt("min_submit_ms")) {
 				spamReason = "too_fast"
 			}
+		}
+	}
+	if spamReason == "" {
+		if sfs := strings.TrimSpace(re.Request.Header.Get("Sec-Fetch-Site")); sfs != "" && !strings.EqualFold(sfs, "same-origin") {
+			spamReason = "cross_site"
 		}
 	}
 
@@ -97,6 +123,8 @@ func handlePublicFormSubmission(re *core.RequestEvent, slug string, perMinLim, p
 	delete(fields, honeypotName)
 	delete(fields, "_t")
 	delete(fields, "_redirect")
+	delete(fields, "_challenge")
+	delete(fields, "_solution")
 
 	if len(fields) == 0 && spamReason == "" {
 		return re.BadRequestError("Please fill out at least one field before submitting.", nil)
@@ -108,6 +136,18 @@ func handlePublicFormSubmission(re *core.RequestEvent, slug string, perMinLim, p
 	senderName := firstNonEmptyField(fields, "name", "full_name", "fullname", "sender", "your_name")
 	senderEmail := firstNonEmptyField(fields, "email", "email_address", "mail", "reply_to")
 	summary := firstNonEmptyField(fields, "message", "body", "comment", "notes", "subject", "inquiry")
+	if spamReason == "" {
+		spamReason = detectContentSpam(fields, senderName)
+	}
+	if spamReason == "" {
+		blockedList := parseBlockedDomains(formRec.GetString("blocked_domains"))
+		if matchesBlockedDomains(blockedList, senderEmail, fields) {
+			spamReason = "blocked_sender"
+		}
+	}
+	if spamReason == "" && isRepeatSpammer(re.App, senderEmail) {
+		spamReason = "repeat_spammer"
+	}
 	if summary == "" {
 		// Fall back to compact key=value summary.
 		parts := make([]string, 0, 3)
@@ -217,6 +257,97 @@ func validRelativeRedirect(p string) bool {
 		return false
 	}
 	return true
+}
+
+func detectContentSpam(fields map[string]any, senderName string) string {
+	urlCount := 0
+	var msgVal string
+	hasMsgKey := false
+	for k, v := range fields {
+		s := ""
+		if v != nil {
+			s = strings.TrimSpace(fmt.Sprint(v))
+			if s == "<nil>" {
+				s = ""
+			}
+		}
+		if strings.EqualFold(strings.TrimSpace(k), "message") {
+			hasMsgKey = true
+			msgVal = s
+		}
+		if s == "" {
+			continue
+		}
+		if bbcodeLinkRe.MatchString(s) {
+			return "bbcode"
+		}
+		urlCount += len(rawURLRe.FindAllString(s, -1))
+	}
+	if hasMsgKey && msgVal == "" {
+		return "empty_message"
+	}
+	if len(senderName) >= 4 && msgVal != "" && strings.EqualFold(senderName, msgVal) {
+		return "duplicate_name_message"
+	}
+	if urlCount >= 3 {
+		return "too_many_links"
+	}
+	return ""
+}
+
+func matchesBlockedDomains(blocked []string, senderEmail string, fields map[string]any) bool {
+	if len(blocked) == 0 {
+		return false
+	}
+	emailLower := strings.ToLower(strings.TrimSpace(senderEmail))
+	senderDom := ""
+	if at := strings.LastIndex(emailLower, "@"); at > 0 && at+1 < len(emailLower) {
+		senderDom = strings.TrimPrefix(emailLower[at+1:], "www.")
+	}
+	msgHosts := []string{}
+	for _, v := range fields {
+		if v == nil {
+			continue
+		}
+		for _, raw := range rawURLRe.FindAllString(fmt.Sprint(v), -1) {
+			if u, err := url.Parse(raw); err == nil && u.Hostname() != "" {
+				msgHosts = append(msgHosts, strings.TrimPrefix(strings.ToLower(u.Hostname()), "www."))
+			}
+		}
+	}
+	for _, entry := range blocked {
+		if entry == "" {
+			continue
+		}
+		if strings.Contains(entry, "@") {
+			if emailLower != "" && emailLower == entry {
+				return true
+			}
+			continue
+		}
+		dom := strings.TrimPrefix(entry, "www.")
+		if senderDom != "" && (senderDom == dom || strings.HasSuffix(senderDom, "."+dom)) {
+			return true
+		}
+		for _, host := range msgHosts {
+			if host == dom || strings.HasSuffix(host, "."+dom) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isRepeatSpammer(app core.App, senderEmail string) bool {
+	emailLower := strings.ToLower(strings.TrimSpace(senderEmail))
+	if emailLower == "" || !strings.Contains(emailLower, "@") {
+		return false
+	}
+	var found int
+	err := app.DB().NewQuery(
+		"SELECT 1 FROM site_submissions WHERE status = 'spam' AND LOWER(sender_email) = {:email} LIMIT 1",
+	).Bind(dbx.Params{"email": emailLower}).Row(&found)
+	return err == nil && found == 1
 }
 
 func firstNonEmptyField(fields map[string]any, keys ...string) string {

@@ -69,6 +69,8 @@
       "enabled",
       "honeypot_field",
       "min_submit_ms",
+      "require_challenge",
+      "blocked_domains",
       "success_redirect",
       "notify_webhook_format",
       "notify_email_to",

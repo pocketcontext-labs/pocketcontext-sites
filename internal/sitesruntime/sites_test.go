@@ -498,3 +498,212 @@ func TestResendFormAlertsAndWakeWebhookAgentMCPParity(t *testing.T) {
 		t.Fatalf("expected error testing unconfigured wake webhook")
 	}
 }
+
+func TestFormAntiSpamChallengeHeuristicsBlocklistAndRepeatSpammer(t *testing.T) {
+	app, projectDir, mux := newTestSitesApp(t)
+	t.Setenv("DROP_DOMAIN", "studio.example.test")
+	t.Setenv("DROP_CUSTOM_DOMAIN", "myportfolio.example")
+
+	adminReq := httptest.NewRequest(http.MethodPost, "https://studio.example.test/api/sites/agent-write", nil)
+	createdRaw, err := handleWrite(app, adminReq, projectDir, "form.create", map[string]any{
+		"slug":           "say-hello",
+		"name":           "Say Hello",
+		"honeypot_field": "company_website",
+		"min_submit_ms":  0,
+	}, "agent", "test-agent", "")
+	if err != nil {
+		t.Fatalf("form.create failed: %v", err)
+	}
+	created := createdRaw.(SiteForm)
+	if !created.RequireChallenge || created.ChallengePath != "/_s/forms/say-hello/challenge" {
+		t.Fatalf("expected require_challenge=true by default on new form, got %+v", created)
+	}
+
+	ipCounter := 1
+	nextIP := func() string {
+		ipCounter++
+		return "203.0.113." + string(rune('0'+ipCounter%9)) + "1:5000"
+	}
+	submitJSON := func(body map[string]any, extraHeaders map[string]string) SiteSubmission {
+		t.Helper()
+		b, _ := json.Marshal(body)
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodPost, "https://myportfolio.example/_s/forms/say-hello", bytes.NewReader(b))
+		r.Host = "myportfolio.example"
+		r.RemoteAddr = nextIP()
+		r.Header.Set("Origin", "https://myportfolio.example")
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Accept", "application/json")
+		for k, v := range extraHeaders {
+			r.Header.Set(k, v)
+		}
+		mux.ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("form submit code = %d body=%s", w.Code, w.Body.String())
+		}
+		var resp map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("decode submit resp: %v", err)
+		}
+		id, _ := resp["id"].(string)
+		rec, err := app.FindRecordById("site_submissions", id)
+		if err != nil {
+			t.Fatalf("find submission %s: %v", id, err)
+		}
+		return recordToSiteSubmission(rec)
+	}
+	fetchSolvedChallenge := func() (string, string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodGet, "https://myportfolio.example/_s/forms/say-hello/challenge", nil)
+		r.Host = "myportfolio.example"
+		r.RemoteAddr = nextIP()
+		r.Header.Set("Origin", "https://myportfolio.example")
+		mux.ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("challenge GET code = %d body=%s", w.Code, w.Body.String())
+		}
+		var ch map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &ch); err != nil {
+			t.Fatalf("decode challenge: %v", err)
+		}
+		token := ch["token"].(string)
+		salt := ch["salt"].(string)
+		diff := int(ch["difficulty"].(float64))
+		sol, err := solveChallenge(salt, diff)
+		if err != nil {
+			t.Fatalf("solveChallenge: %v", err)
+		}
+		return token, sol
+	}
+
+	// 1. Missing challenge on protected form -> challenge_missing.
+	sub := submitJSON(map[string]any{"name": "Bot", "email": "bot@example.com", "message": "No challenge"}, nil)
+	if sub.Status != "spam" || sub.SpamReason != "challenge_missing" {
+		t.Fatalf("expected challenge_missing, got status=%s reason=%s", sub.Status, sub.SpamReason)
+	}
+
+	// 2. Tampered signature -> challenge_invalid.
+	sub = submitJSON(map[string]any{"name": "Bot", "email": "bot2@example.com", "message": "Fake", "_challenge": "abc.def", "_solution": "1"}, nil)
+	if sub.Status != "spam" || sub.SpamReason != "challenge_invalid" {
+		t.Fatalf("expected challenge_invalid, got status=%s reason=%s", sub.Status, sub.SpamReason)
+	}
+
+	// 3. Valid token with wrong PoW solution -> challenge_pow.
+	tokBadPow, _ := fetchSolvedChallenge()
+	sub = submitJSON(map[string]any{"name": "Bot", "email": "bot3@example.com", "message": "Wrong pow", "_challenge": tokBadPow, "_solution": "not-a-valid-solution-zzzz"}, nil)
+	if sub.Status != "spam" || sub.SpamReason != "challenge_pow" {
+		t.Fatalf("expected challenge_pow, got status=%s reason=%s", sub.Status, sub.SpamReason)
+	}
+
+	// 4. Valid challenge + PoW passes cleanly and strips internal fields.
+	tokOK, solOK := fetchSolvedChallenge()
+	sub = submitJSON(map[string]any{
+		"name":       "Grace Hopper",
+		"email":      "grace@example.com",
+		"message":    "Would love to try Drop!",
+		"_challenge": tokOK,
+		"_solution":  solOK,
+	}, map[string]string{"Sec-Fetch-Site": "same-origin"})
+	if sub.Status != "unread" || sub.SpamReason != "" {
+		t.Fatalf("expected clean unread submission, got status=%s reason=%s", sub.Status, sub.SpamReason)
+	}
+	if _, leaked := sub.Payload["_challenge"]; leaked {
+		t.Fatalf("expected _challenge stripped from stored payload: %+v", sub.Payload)
+	}
+
+	// 5. Replaying the same solved challenge -> challenge_replayed.
+	sub = submitJSON(map[string]any{
+		"name":       "Grace Hopper",
+		"email":      "grace@example.com",
+		"message":    "Replay attempt",
+		"_challenge": tokOK,
+		"_solution":  solOK,
+	}, nil)
+	if sub.Status != "spam" || sub.SpamReason != "challenge_replayed" {
+		t.Fatalf("expected challenge_replayed, got status=%s reason=%s", sub.Status, sub.SpamReason)
+	}
+
+	// 6. Server-enforced min_submit_ms catches fast submissions even with valid PoW.
+	if _, err := handleWrite(app, adminReq, projectDir, "form.update", map[string]any{
+		"slug":          "say-hello",
+		"min_submit_ms": 5000,
+	}, "agent", "test-agent", ""); err != nil {
+		t.Fatalf("form.update min_submit_ms: %v", err)
+	}
+	tokFast, solFast := fetchSolvedChallenge()
+	sub = submitJSON(map[string]any{
+		"name":       "Speedy Bot",
+		"email":      "fast@example.com",
+		"message":    "Submitted instantly",
+		"_challenge": tokFast,
+		"_solution":  solFast,
+	}, nil)
+	if sub.Status != "spam" || sub.SpamReason != "too_fast" {
+		t.Fatalf("expected too_fast, got status=%s reason=%s", sub.Status, sub.SpamReason)
+	}
+
+	// Reset min_submit_ms to 0 and configure blocked_domains for remaining heuristic tests.
+	if _, err := handleWrite(app, adminReq, projectDir, "form.update", map[string]any{
+		"slug":            "say-hello",
+		"min_submit_ms":   0,
+		"blocked_domains": []any{"firstleadgen.com", "boostleadgen.com"},
+	}, "agent", "test-agent", ""); err != nil {
+		t.Fatalf("form.update blocked_domains: %v", err)
+	}
+
+	// 7. Content & header heuristics (BBCode, empty message, duplicate name/message, >=3 links, cross-site).
+	heuristicCases := []struct {
+		name       string
+		payload    map[string]any
+		headers    map[string]string
+		wantReason string
+	}{
+		{"bbcode", map[string]any{"name": "Henry", "email": "h1@example.com", "message": "Check [url=https://spam.test]this[/url]"}, nil, "bbcode"},
+		{"empty_message", map[string]any{"name": "Dorman", "email": "h2@example.com", "message": "   "}, nil, "empty_message"},
+		{"duplicate_name_message", map[string]any{"name": "TestUser", "email": "h3@example.com", "message": "testuser"}, nil, "duplicate_name_message"},
+		{"too_many_links", map[string]any{"name": "Linker", "email": "h4@example.com", "message": "https://a.test https://b.test https://c.test"}, nil, "too_many_links"},
+		{"cross_site", map[string]any{"name": "Cross", "email": "h5@example.com", "message": "Hello there"}, map[string]string{"Sec-Fetch-Site": "cross-site"}, "cross_site"},
+		{"blocked_sender_domain", map[string]any{"name": "Kraig", "email": "hello@firstleadgen.com", "message": "Quick experiment"}, nil, "blocked_sender"},
+		{"blocked_message_url", map[string]any{"name": "Cyrus", "email": "cyrus@other.example", "message": "Visit https://boostleadgen.com/demo"}, nil, "blocked_sender"},
+	}
+	for _, tc := range heuristicCases {
+		tok, sol := fetchSolvedChallenge()
+		tc.payload["_challenge"] = tok
+		tc.payload["_solution"] = sol
+		got := submitJSON(tc.payload, tc.headers)
+		if got.Status != "spam" || got.SpamReason != tc.wantReason {
+			t.Errorf("%s: got status=%s reason=%q, want spam/%q", tc.name, got.Status, got.SpamReason, tc.wantReason)
+		}
+	}
+
+	// 8. Repeat-spammer auto-block: manually marking an email as spam blocks future submissions from that email.
+	tok1, sol1 := fetchSolvedChallenge()
+	first := submitJSON(map[string]any{
+		"name":       "Cold Pitch",
+		"email":      "pitch@outreach.example",
+		"message":    "Can we improve your SEO?",
+		"_challenge": tok1,
+		"_solution":  sol1,
+	}, nil)
+	if first.Status != "unread" {
+		t.Fatalf("expected initial submission unread, got %s", first.Status)
+	}
+	if _, err := handleWrite(app, adminReq, projectDir, "submission.update", map[string]any{
+		"id":     first.ID,
+		"status": "spam",
+	}, "owner", "", ""); err != nil {
+		t.Fatalf("submission.update spam: %v", err)
+	}
+	tok2, sol2 := fetchSolvedChallenge()
+	second := submitJSON(map[string]any{
+		"name":       "Different Name",
+		"email":      "PITCH@outreach.example",
+		"message":    "Following up again!",
+		"_challenge": tok2,
+		"_solution":  sol2,
+	}, nil)
+	if second.Status != "spam" || second.SpamReason != "repeat_spammer" {
+		t.Fatalf("expected repeat_spammer auto-block, got status=%s reason=%q", second.Status, second.SpamReason)
+	}
+}

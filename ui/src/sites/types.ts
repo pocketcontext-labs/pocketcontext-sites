@@ -67,11 +67,14 @@ export interface SiteForm {
   enabled: boolean;
   honeypot_field: string;
   min_submit_ms: number;
+  require_challenge?: boolean;
+  blocked_domains?: string[];
   success_redirect?: string;
   webhook_configured: boolean;
   notify_webhook_format: string;
   notify_email_to?: string;
   endpoint_path: string;
+  challenge_path?: string;
   submissions_count?: number;
   unread_count?: number;
   created: string;

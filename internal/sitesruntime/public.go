@@ -54,6 +54,7 @@ func (l *ipLimiter) allow(remoteAddr string) bool {
 //   - Host == DROP_DOMAIN (Studio origin): rejects /_s/* and lets Studio UI + APIs + MCP proceed.
 func bindCustomDomainGuard(e *core.ServeEvent, projectDir string) {
 	analyticsLim := newIPLimiter(500*time.Millisecond, 30)
+	formChallengeLim := newIPLimiter(2*time.Second, 15)
 	formMinLim := newIPLimiter(12*time.Second, 5)
 	formHourLim := newIPLimiter(3*time.Minute, 20)
 
@@ -102,6 +103,13 @@ func bindCustomDomainGuard(e *core.ServeEvent, projectDir string) {
 				return handlePublicAnalyticsIngest(re, analyticsLim)
 			}
 			if strings.HasPrefix(reqPath, "/_s/forms/") {
+				if strings.HasSuffix(reqPath, "/challenge") {
+					if re.Request.Method != http.MethodGet {
+						return re.Error(http.StatusMethodNotAllowed, "Method not allowed.", nil)
+					}
+					slug := strings.TrimSuffix(strings.TrimPrefix(reqPath, "/_s/forms/"), "/challenge")
+					return handlePublicFormChallenge(re, slug, formChallengeLim)
+				}
 				if re.Request.Method != http.MethodPost {
 					return re.Error(http.StatusMethodNotAllowed, "Method not allowed.", nil)
 				}

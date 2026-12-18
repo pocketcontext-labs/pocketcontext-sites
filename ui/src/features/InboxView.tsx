@@ -103,8 +103,24 @@ export function InboxView({
 
   // Selected form for snippet/status preview
   const [editFormSlug, setEditFormSlug] = useState("contact");
+  const [hpDraft, setHpDraft] = useState("_hp");
+  const [minMsDraft, setMinMsDraft] = useState("1500");
+  const [blockedDraft, setBlockedDraft] = useState("");
+  const [savingSpam, setSavingSpam] = useState(false);
 
   const activeEditForm = forms.find((f) => f.slug === editFormSlug) || null;
+
+  useEffect(() => {
+    if (!activeEditForm) return;
+    setHpDraft(activeEditForm.honeypot_field || "_hp");
+    setMinMsDraft(String(activeEditForm.min_submit_ms ?? 1500));
+    setBlockedDraft((activeEditForm.blocked_domains || []).join("\n"));
+  }, [
+    activeEditForm?.id,
+    activeEditForm?.honeypot_field,
+    activeEditForm?.min_submit_ms,
+    activeEditForm?.blocked_domains?.join("\n"),
+  ]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -188,8 +204,67 @@ export function InboxView({
     }
   };
 
-  const snippet = `<form method="POST" action="/_s/forms/${editFormSlug}">
-  <input type="text" name="_hp" tabindex="-1" autocomplete="off" style="display:none">
+  const handleSaveSpamConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeEditForm) return;
+    const ms = Math.max(0, Math.min(60000, Number.parseInt(minMsDraft, 10) || 0));
+    setSavingSpam(true);
+    try {
+      await api.updateForm({
+        id: activeEditForm.id,
+        honeypot_field: hpDraft.trim() || "_hp",
+        min_submit_ms: ms,
+        blocked_domains: blockedDraft,
+      });
+      await load();
+      toast({ title: "Spam protection saved" });
+    } catch (err) {
+      toast({ title: "Could not save spam settings", description: message(err) });
+    } finally {
+      setSavingSpam(false);
+    }
+  };
+
+  const hpFieldName = activeEditForm?.honeypot_field || "_hp";
+  const snippet = activeEditForm?.require_challenge
+    ? `<form id="contact-form">
+  <div style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden" aria-hidden="true">
+    <input type="text" name="${hpFieldName}" tabindex="-1" autocomplete="new-password">
+  </div>
+  <input type="text" name="name" placeholder="Your name" required>
+  <input type="email" name="email" placeholder="you@example.com" required>
+  <textarea name="message" placeholder="Message..." required></textarea>
+  <button type="submit">Send message</button>
+</form>
+<script>
+(function(){
+  const form = document.getElementById("contact-form");
+  const ep = ["", "_s", "forms", "${editFormSlug}"].join("/");
+  let ch = null;
+  const loadCh = () => fetch(ep + "/challenge").then((r) => r.ok ? r.json() : null).catch(() => null);
+  const chReady = loadCh().then((c) => { ch = c; });
+  async function solve(salt, diff) {
+    const enc = new TextEncoder(), full = diff >> 3, rem = diff & 7, mask = rem ? (0xff << (8 - rem)) & 0xff : 0;
+    for (let i = 0; ; i++) {
+      const b = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(salt + ":" + i)));
+      let ok = true;
+      for (let j = 0; j < full; j++) if (b[j] !== 0) { ok = false; break; }
+      if (ok && (!rem || (b[full] & mask) === 0)) return String(i);
+    }
+  }
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await chReady;
+    const c = ch || await loadCh();
+    const data = Object.fromEntries(new FormData(form));
+    if (c) { data._challenge = c.token; data._solution = await solve(c.salt, c.difficulty); }
+    const res = await fetch(ep, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(data) });
+    if (res.ok) { form.reset(); ch = await loadCh(); }
+  });
+})();
+</script>`
+    : `<form method="POST" action="/_s/forms/${editFormSlug}">
+  <input type="text" name="${hpFieldName}" tabindex="-1" autocomplete="off" style="display:none">
   <input type="text" name="name" placeholder="Your name" required>
   <input type="email" name="email" placeholder="you@example.com" required>
   <textarea name="message" placeholder="Message..." required></textarea>
@@ -272,6 +347,11 @@ export function InboxView({
                       </code>
                     </div>
                     <div className="flex items-center gap-2">
+                      {f.require_challenge && (
+                        <span className="rounded bg-indigo-500/12 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300">
+                          PoW on
+                        </span>
+                      )}
                       {f.webhook_configured && (
                         <span className="rounded bg-emerald-500/12 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
                           Webhook on
@@ -350,9 +430,79 @@ export function InboxView({
                 )}
               </div>
 
+              {activeEditForm && (
+                <form
+                  onSubmit={(e) => void handleSaveSpamConfig(e)}
+                  className="rounded-lg border border-[var(--pc-border)] bg-[var(--pc-surface-subtle)]/40 p-3 space-y-2.5 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <div className="font-semibold text-[var(--pc-text)]">
+                        Spam protection (Signed PoW challenge)
+                      </div>
+                      <div className="text-[11px] text-[var(--pc-text-muted)]">
+                        Requires a single-use HMAC + SHA-256 challenge and server-enforced delay. Repeat spam senders are auto-blocked.
+                      </div>
+                    </div>
+                    <Switch
+                      checked={Boolean(activeEditForm.require_challenge)}
+                      aria-label={`Require PoW challenge on ${activeEditForm.slug}`}
+                      onCheckedChange={(require_challenge) => {
+                        void api
+                          .updateForm({ id: activeEditForm.id, require_challenge })
+                          .then(() => load());
+                      }}
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <label className="space-y-1">
+                      <span className="text-[11px] text-[var(--pc-text-muted)]">Honeypot field</span>
+                      <input
+                        value={hpDraft}
+                        onChange={(e) => setHpDraft(e.target.value)}
+                        className="pc-input text-xs w-full font-mono"
+                        placeholder="company_website"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-[11px] text-[var(--pc-text-muted)]">Min delay (ms)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={60000}
+                        value={minMsDraft}
+                        onChange={(e) => setMinMsDraft(e.target.value)}
+                        className="pc-input text-xs w-full font-mono"
+                      />
+                    </label>
+                  </div>
+                  <label className="block space-y-1">
+                    <span className="text-[11px] text-[var(--pc-text-muted)]">
+                      Blocked domains or emails (one per line or comma-separated)
+                    </span>
+                    <textarea
+                      rows={2}
+                      value={blockedDraft}
+                      onChange={(e) => setBlockedDraft(e.target.value)}
+                      className="pc-input text-xs w-full font-mono"
+                      placeholder="firstleadgen.com&#10;boostleadgen.com"
+                    />
+                  </label>
+                  <div className="flex justify-end">
+                    <Button type="submit" variant="secondary" size="sm" disabled={savingSpam}>
+                      {savingSpam ? "Saving…" : "Save spam settings"}
+                    </Button>
+                  </div>
+                </form>
+              )}
+
               <div className="pt-1">
                 <div className="flex items-center justify-between text-[11px] text-[var(--pc-text-muted)] mb-1">
-                  <span>Zero-JS HTML snippet</span>
+                  <span>
+                    {activeEditForm?.require_challenge
+                      ? "Protected JS + PoW snippet"
+                      : "Zero-JS HTML snippet"}
+                  </span>
                   <button
                     type="button"
                     className="inline-flex items-center gap-1 hover:text-[var(--pc-text)]"
@@ -438,6 +588,11 @@ export function InboxView({
                       /{sub.form_slug}
                     </span>
                     {sub.country && sub.country !== "XX" && <span>{sub.country}</span>}
+                    {sub.status === "spam" && sub.spam_reason && (
+                      <span className="rounded bg-amber-500/12 px-1.5 py-0.5 text-[10px] font-mono text-amber-700 dark:text-amber-300">
+                        {sub.spam_reason}
+                      </span>
+                    )}
                     {statusFilter === "all_mail" && sub.status === "archived" && (
                       <span className="rounded border border-[var(--pc-border)] px-1.5 py-0.5 text-[10px]">
                         Archived
@@ -481,6 +636,11 @@ export function InboxView({
                     )}
                     {selected.country && selected.country !== "XX" && (
                       <span>· {selected.country}</span>
+                    )}
+                    {selected.status === "spam" && selected.spam_reason && (
+                      <span className="rounded bg-amber-500/12 px-1.5 py-0.5 text-[10px] font-mono text-amber-700 dark:text-amber-300">
+                        spam: {selected.spam_reason}
+                      </span>
                     )}
                   </div>
                 </div>

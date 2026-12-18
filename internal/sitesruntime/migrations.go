@@ -41,6 +41,12 @@ func init() {
 		}
 		return nil
 	}, "1820000100_sites_schema.js")
+
+	core.AppMigrations.Register(func(app core.App) error {
+		return ensureFormAntiSpamSchema(app)
+	}, func(app core.App) error {
+		return nil
+	}, "1820000200_form_antispam.js")
 }
 
 func signedInRule() *string {
@@ -179,6 +185,8 @@ func ensureSitesCollections(app core.App) error {
 			&core.BoolField{Name: "enabled"},
 			&core.TextField{Name: "honeypot_field"},
 			&core.NumberField{Name: "min_submit_ms", OnlyInt: true},
+			&core.BoolField{Name: "require_challenge"},
+			&core.TextField{Name: "blocked_domains", Max: 16384},
 			&core.TextField{Name: "success_redirect"},
 			&core.TextField{Name: "notify_webhook_url", Hidden: true},
 			&core.TextField{Name: "notify_webhook_format"},
@@ -207,6 +215,7 @@ func ensureSitesCollections(app core.App) error {
 		)
 		c.Indexes = types.JSONArray[string]{
 			"CREATE INDEX idx_site_submissions_form_status ON site_submissions (form_slug, status, created)",
+			"CREATE INDEX idx_site_submissions_status_email ON site_submissions (status, sender_email)",
 		}
 	}); err != nil {
 		return fmt.Errorf("create site_submissions: %w", err)
@@ -295,6 +304,7 @@ func ensureSitesCollections(app core.App) error {
 			&core.BoolField{Name: "clean_urls"},
 			&core.TextField{Name: "resend_api_key", Hidden: true},
 			&core.TextField{Name: "resend_from_email"},
+			&core.TextField{Name: "form_challenge_secret", Hidden: true},
 			&core.TextField{Name: "mcp_redirect_exceptions", Max: 32768},
 			&core.NumberField{Name: "revision", OnlyInt: true},
 		)
@@ -378,6 +388,50 @@ func ensureDefaultContactForm(app core.App) error {
 	rec.Set("notify_webhook_format", "auto")
 	rec.Set("notify_email_to", "")
 	return app.Save(rec)
+}
+
+func ensureFormAntiSpamSchema(app core.App) error {
+	if col, err := app.FindCollectionByNameOrId("site_forms"); err == nil {
+		changed := false
+		if col.Fields.GetByName("require_challenge") == nil {
+			col.Fields.Add(&core.BoolField{Name: "require_challenge"})
+			changed = true
+		}
+		if col.Fields.GetByName("blocked_domains") == nil {
+			col.Fields.Add(&core.TextField{Name: "blocked_domains", Max: 16384})
+			changed = true
+		}
+		if changed {
+			if err := app.Save(col); err != nil {
+				return fmt.Errorf("migrate site_forms anti-spam fields: %w", err)
+			}
+		}
+	}
+	if col, err := app.FindCollectionByNameOrId("sites_settings"); err == nil {
+		if col.Fields.GetByName("form_challenge_secret") == nil {
+			col.Fields.Add(&core.TextField{Name: "form_challenge_secret", Hidden: true})
+			if err := app.Save(col); err != nil {
+				return fmt.Errorf("migrate sites_settings challenge secret: %w", err)
+			}
+		}
+	}
+	if col, err := app.FindCollectionByNameOrId("site_submissions"); err == nil {
+		const idx = "CREATE INDEX idx_site_submissions_status_email ON site_submissions (status, sender_email)"
+		hasIdx := false
+		for _, existing := range col.Indexes {
+			if existing == idx {
+				hasIdx = true
+				break
+			}
+		}
+		if !hasIdx {
+			col.Indexes = append(col.Indexes, idx)
+			if err := app.Save(col); err != nil {
+				return fmt.Errorf("migrate site_submissions email index: %w", err)
+			}
+		}
+	}
+	return nil
 }
 
 func utcNowRFC3339() string {

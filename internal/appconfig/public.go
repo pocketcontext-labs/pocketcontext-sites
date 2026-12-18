@@ -50,9 +50,10 @@ type PublicConfig struct {
 }
 
 var (
-	publicCollectionName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_]*$`)
-	publicFormSubmitPath = regexp.MustCompile(`^/_s/forms/[a-z0-9]+(?:-[a-z0-9]+)*$`)
-	uploadLinkPath       = regexp.MustCompile(`^/api/sites/upload/[A-Za-z0-9_-]{32}$`)
+	publicCollectionName    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_]*$`)
+	publicFormSubmitPath    = regexp.MustCompile(`^/_s/forms/[a-z0-9]+(?:-[a-z0-9]+)*$`)
+	publicFormChallengePath = regexp.MustCompile(`^/_s/forms/[a-z0-9]+(?:-[a-z0-9]+)*/challenge$`)
+	uploadLinkPath          = regexp.MustCompile(`^/api/sites/upload/[A-Za-z0-9_-]{32}$`)
 	ownerMediaPath       = regexp.MustCompile(`^/api/sites/media/[A-Za-z0-9_-]{1,64}$`)
 	ownerBlobPath        = regexp.MustCompile(`^/api/sites/blob/[0-9a-f]{64}$`)
 )
@@ -151,7 +152,7 @@ func (c *PublicConfig) Route(method, path string) bool {
 			"/_s/m.js":
 			return true
 		}
-		if ownerMediaPath.MatchString(path) || ownerBlobPath.MatchString(path) {
+		if ownerMediaPath.MatchString(path) || ownerBlobPath.MatchString(path) || publicFormChallengePath.MatchString(path) {
 			return true
 		}
 		if strings.HasPrefix(path, "/assets/") && appserver.ReaderAssetName(strings.TrimPrefix(path, "/assets/")) {

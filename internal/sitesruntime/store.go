@@ -100,13 +100,70 @@ func recordToSiteForm(r *core.Record) SiteForm {
 		Enabled:             r.GetBool("enabled"),
 		HoneypotField:       r.GetString("honeypot_field"),
 		MinSubmitMs:         r.GetInt("min_submit_ms"),
+		RequireChallenge:    r.GetBool("require_challenge"),
+		BlockedDomains:      parseBlockedDomains(r.GetString("blocked_domains")),
 		SuccessRedirect:     r.GetString("success_redirect"),
 		WebhookConfigured:   strings.TrimSpace(r.GetString("notify_webhook_url")) != "",
 		NotifyWebhookFormat: r.GetString("notify_webhook_format"),
 		NotifyEmailTo:       r.GetString("notify_email_to"),
 		EndpointPath:        "/_s/forms/" + slug,
+		ChallengePath:       "/_s/forms/" + slug + "/challenge",
 		Created:             r.GetString("created"),
 	}
+}
+
+func parseBlockedDomains(raw any) []string {
+	var parts []string
+	switch v := raw.(type) {
+	case string:
+		for _, line := range strings.FieldsFunc(v, func(r rune) bool {
+			return r == ',' || r == '\n' || r == '\r' || r == ';' || r == ' ' || r == '\t'
+		}) {
+			parts = append(parts, line)
+		}
+	case []string:
+		parts = append(parts, v...)
+	case []any:
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				parts = append(parts, s)
+			}
+		}
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		s := strings.ToLower(strings.TrimSpace(p))
+		s = strings.TrimPrefix(s, "https://")
+		s = strings.TrimPrefix(s, "http://")
+		if !strings.Contains(s, "@") {
+			if idx := strings.IndexByte(s, '/'); idx >= 0 {
+				s = s[:idx]
+			}
+			s = strings.TrimPrefix(s, "www.")
+			s = strings.TrimPrefix(s, "*.")
+			s = strings.TrimPrefix(s, ".")
+		}
+		s = strings.TrimSpace(s)
+		if s == "" || len(s) > 160 || strings.ContainsAny(s, " \t\r\n") {
+			continue
+		}
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+			if len(out) >= 200 {
+				break
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func serializeBlockedDomains(list []string) string {
+	return strings.Join(list, "\n")
 }
 
 func recordToSiteSubmission(r *core.Record) SiteSubmission {
@@ -846,6 +903,14 @@ func executeWrite(ctx context.Context, app core.App, r *http.Request, projectDir
 		}
 		rec.Set("honeypot_field", truncateStr(hp, 40))
 		rec.Set("min_submit_ms", intArg(in, "min_submit_ms", 1500))
+		reqChallenge := true
+		if b, ok := boolArg(in, "require_challenge"); ok {
+			reqChallenge = b
+		}
+		rec.Set("require_challenge", reqChallenge)
+		if rawBlocked, ok := in["blocked_domains"]; ok {
+			rec.Set("blocked_domains", serializeBlockedDomains(parseBlockedDomains(rawBlocked)))
+		}
 		if redir := strArg(in, "success_redirect"); redir != "" {
 			if !validRelativeRedirect(redir) {
 				return nil, badRequest("success_redirect must be a relative path like '/thanks'.")
@@ -887,6 +952,12 @@ func executeWrite(ctx context.Context, app core.App, r *http.Request, projectDir
 				return nil, badRequest("min_submit_ms must be 0–60000.")
 			}
 			rec.Set("min_submit_ms", ms)
+		}
+		if b, ok := boolArg(in, "require_challenge"); ok {
+			rec.Set("require_challenge", b)
+		}
+		if rawBlocked, ok := in["blocked_domains"]; ok {
+			rec.Set("blocked_domains", serializeBlockedDomains(parseBlockedDomains(rawBlocked)))
 		}
 		if _, ok := in["success_redirect"]; ok {
 			redir := strArg(in, "success_redirect")

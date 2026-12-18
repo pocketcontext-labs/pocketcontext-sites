@@ -286,6 +286,7 @@ func sanitizeSitesExportDB(ctx context.Context, dbPath string) error {
 	for _, stmt := range []string{
 		"UPDATE site_forms SET notify_webhook_url = ''",
 		"UPDATE sites_settings SET resend_api_key = ''",
+		"UPDATE sites_settings SET form_challenge_secret = ''",
 		"DELETE FROM analytics_salts",
 		"DELETE FROM site_upload_links",
 		"DELETE FROM sites_idempotency",

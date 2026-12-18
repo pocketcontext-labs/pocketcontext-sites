@@ -107,6 +107,9 @@ func TestPublicRoutePolicy(t *testing.T) {
 		routepolicytest.Case{Method: "GET", Path: "/about", Allow: true},
 		routepolicytest.Case{Method: "GET", Path: "/_s/m.js", Allow: true},
 		routepolicytest.Case{Method: "POST", Path: "/_s/e", Allow: true},
+		routepolicytest.Case{Method: "GET", Path: "/_s/forms/contact/challenge", Allow: true},
+		routepolicytest.Case{Method: "GET", Path: "/_s/forms/BAD!/challenge", Allow: false},
+		routepolicytest.Case{Method: "POST", Path: "/_s/forms/contact/challenge", Allow: false},
 		routepolicytest.Case{Method: "POST", Path: "/_s/forms/contact", Allow: true},
 		routepolicytest.Case{Method: "POST", Path: "/_s/forms/BAD!", Allow: false},
 		routepolicytest.Case{Method: "PUT", Path: "/api/sites/upload/0123456789abcdef0123456789abcdef", Allow: true},
@@ -139,17 +142,17 @@ func TestSQLReaderDeniesSQLiteInternalsAndSecrets(t *testing.T) {
 		CREATE TABLE site_blobs(id TEXT PRIMARY KEY, sha256 TEXT, size_bytes INTEGER, content_type TEXT, local_present INTEGER, s3_synced INTEGER, last_accessed_at TEXT, created TEXT, updated TEXT);
 		CREATE TABLE site_media(id TEXT PRIMARY KEY, filename TEXT, suggested_path TEXT, sha256 TEXT, content_type TEXT, size_bytes INTEGER, width INTEGER, height INTEGER, alt_text TEXT, archived_at TEXT, created TEXT, updated TEXT);
 		CREATE TABLE site_redirects(id TEXT PRIMARY KEY, source_path TEXT, destination TEXT, status_code INTEGER, enabled INTEGER, created TEXT, updated TEXT);
-		CREATE TABLE site_forms(id TEXT PRIMARY KEY, slug TEXT, name TEXT, enabled INTEGER, honeypot_field TEXT, min_submit_ms INTEGER, success_redirect TEXT, notify_webhook_url TEXT, notify_webhook_format TEXT, notify_email_to TEXT, created TEXT, updated TEXT);
+		CREATE TABLE site_forms(id TEXT PRIMARY KEY, slug TEXT, name TEXT, enabled INTEGER, honeypot_field TEXT, min_submit_ms INTEGER, require_challenge INTEGER, blocked_domains TEXT, success_redirect TEXT, notify_webhook_url TEXT, notify_webhook_format TEXT, notify_email_to TEXT, created TEXT, updated TEXT);
 		CREATE TABLE site_submissions(id TEXT PRIMARY KEY, form_id TEXT, form_slug TEXT, status TEXT, sender_name TEXT, sender_email TEXT, summary TEXT, payload_json TEXT, page_path TEXT, country TEXT, ip_hash TEXT, spam_reason TEXT, created TEXT, updated TEXT);
 		CREATE TABLE analytics_events(id TEXT PRIMARY KEY, ts INTEGER, event_type TEXT, event_name TEXT, path TEXT, visitor_hash TEXT, session_hash TEXT, is_new_session INTEGER, duration_ms INTEGER, referrer_host TEXT, utm_source TEXT, utm_medium TEXT, utm_campaign TEXT, country TEXT, device_type TEXT, os TEXT, browser TEXT, props_json TEXT, created TEXT);
 		CREATE TABLE analytics_daily_pages(id TEXT PRIMARY KEY, day TEXT, path TEXT, pageviews INTEGER, unique_visitors INTEGER, entries INTEGER, bounces INTEGER, total_duration_ms INTEGER, created TEXT, updated TEXT);
 		CREATE TABLE analytics_daily_dims(id TEXT PRIMARY KEY, day TEXT, dim_type TEXT, dim_value TEXT, hits INTEGER, unique_visitors INTEGER, created TEXT, updated TEXT);
 		CREATE TABLE analytics_salts(id TEXT PRIMARY KEY, utc_day TEXT, salt_hex TEXT);
-		CREATE TABLE sites_settings(id TEXT PRIMARY KEY, singleton TEXT, active_release_id TEXT, resend_api_key TEXT);
+		CREATE TABLE sites_settings(id TEXT PRIMARY KEY, singleton TEXT, active_release_id TEXT, resend_api_key TEXT, form_challenge_secret TEXT);
 		CREATE TABLE sites_events(id TEXT PRIMARY KEY, event_type TEXT, actor TEXT, reported_agent TEXT, release_id TEXT, detail_json TEXT, created TEXT);
 		INSERT INTO users VALUES ('u1', 'a@b.test', 'hash', 'tok');
-		INSERT INTO site_forms VALUES ('f1', 'contact', 'Contact', 1, '_hp', 1500, '', 'https://hooks.slack.com/secret', 'slack', 'a@b.test', '2026-12-10', '2026-12-10');
-		INSERT INTO sites_settings VALUES ('s1', 'default', '', 're_secret');
+		INSERT INTO site_forms VALUES ('f1', 'contact', 'Contact', 1, '_hp', 1500, 1, 'spam.test', '', 'https://hooks.slack.com/secret', 'slack', 'a@b.test', '2026-12-10', '2026-12-10');
+		INSERT INTO sites_settings VALUES ('s1', 'default', '', 're_secret', 'ch_secret');
 		INSERT INTO analytics_salts VALUES ('salt1', '2026-12-10', 'deadbeef');
 	`); err != nil {
 		t.Fatal(err)
@@ -164,7 +167,7 @@ func TestSQLReaderDeniesSQLiteInternalsAndSecrets(t *testing.T) {
 	defer cancel()
 
 	// Allowed query
-	res, err := reader.Query(ctx, "SELECT slug, name FROM site_forms")
+	res, err := reader.Query(ctx, "SELECT slug, name, require_challenge, blocked_domains FROM site_forms")
 	if err != nil || len(res.Rows) != 1 {
 		t.Fatalf("allowed query failed: err=%v rows=%d", err, len(res.Rows))
 	}
