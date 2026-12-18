@@ -38,7 +38,7 @@ IMPORTANT — Custom-domain-only public serving & 4-step workflow:
   3. If workspace.info or the publish response shows public_status="awaiting_custom_domain" (no custom_domain attached yet), explain clearly that the release is saved and ready, and that a custom domain is required to make it publicly reachable (requires the user's own domain and positive Drop credits, no overdraft).
   4. If you also have the PocketContext Drop MCP connected, complete custom domain setup directly using the returned drop_app_id: check drop_read(what="credits") and drop_read(what="custom_domain", app=drop_app_id), call drop_write(op="custom_domain.set", input={"app": drop_app_id, "hostname": "<user-domain>"}), present the exact DNS records to add at the user's DNS provider, and verify with drop_write(op="custom_domain.check") until state="active". Otherwise share manage_url so they can attach the domain in Drop Console.
 
-Tools: sites_read for workspace info (drop_app_id, custom_domain, public_status, active release, forms, unread inbox count), release manifests, text files, Media Library items, redirects, analytics summaries, form configurations, and submissions; sites_write to publish atomic multi-file releases (release.publish), patch or edit single files (file.put, file.patch), create one-time upload links for large ZIP/blob deploys (upload_link.create), activate or roll back releases (release.activate, release.rollback), manage redirects/forms/media, and triage inbox submissions; sites_schema for SQL-readable tables; sites_query for read-only SQL SELECTs; and sites_search for full-text search across files, submissions, and media. There is no shell, arbitrary host file access, or server administration.`
+Tools: sites_read for workspace info (drop_app_id, custom_domain, public_status, active release, forms, unread inbox count), release manifests, text files, Media Library items, redirects, analytics summaries, form configurations, submissions, and wake webhook status (wake_webhook.get); sites_write to publish atomic multi-file releases (release.publish), patch or edit single files (file.put, file.patch), create one-time upload links for large ZIP/blob deploys (upload_link.create), activate or roll back releases (release.activate, release.rollback), manage redirects/forms/media, configure and test Resend email alerts (settings.update), form webhooks/alerts (form.update, form.test_alert), and cloud agent wake webhooks (wake_webhook.update, wake_webhook.test), and triage inbox submissions; sites_schema for SQL-readable tables; sites_query for read-only SQL SELECTs; and sites_search for full-text search across files, submissions, and media. There is no shell, arbitrary host file access, or server administration.`
 
 type mcpRequestContextKey struct{}
 type mcpCaller struct {
@@ -232,13 +232,13 @@ func addMCPTool[I any](server *mcp.Server, api http.Handler, cfg *appconfig.Publ
 }
 
 type mcpSitesReadInput struct {
-	Op    string         `json:"op" jsonschema:"workspace.info, release.list, release.get, file.get, media.list, redirects.list, analytics.summary, forms.list, submissions.list, submissions.get, or events.list"`
+	Op    string         `json:"op" jsonschema:"workspace.info, release.list, release.get, file.get, media.list, redirects.list, analytics.summary, forms.list, submissions.list, submissions.get, events.list, or wake_webhook.get"`
 	Input map[string]any `json:"input,omitempty" jsonschema:"operation parameters (e.g. release_id, version, path, period, country, referrer, form_slug, status, id, limit, offset)"`
 }
 
 type mcpSitesWriteInput struct {
-	Op             string         `json:"op" jsonschema:"release.publish, release.create_draft, upload_link.create, release.activate, release.rollback, file.put, file.patch, media.update, media.archive, redirect.upsert, redirect.delete, form.create, form.update, submission.update, or settings.update"`
-	Input          map[string]any `json:"input,omitempty" jsonschema:"operation parameters (e.g. base_release_id, files, delete_paths, message, activate, path, content, encoding, media_id, sha256, target, replacement, release_id, version, kind, source_path, destination, status_code, slug, name, status, id)"`
+	Op             string         `json:"op" jsonschema:"release.publish, release.create_draft, upload_link.create, release.activate, release.rollback, file.put, file.patch, media.update, media.archive, redirect.upsert, redirect.delete, form.create, form.update, form.test_alert, submission.update, settings.update, wake_webhook.update, or wake_webhook.test"`
+	Input          map[string]any `json:"input,omitempty" jsonschema:"operation parameters (e.g. base_release_id, files, delete_paths, message, activate, path, content, encoding, media_id, sha256, target, replacement, release_id, version, kind, source_path, destination, status_code, slug, name, status, id, notify_webhook_url, notify_webhook_format, notify_email_to, resend_api_key, resend_from_email, enabled, url, secret, topics, clear, topic_id)"`
 	IdempotencyKey string         `json:"idempotency_key,omitempty" jsonschema:"optional unique key to make retries safe"`
 	ReportedAgent  string         `json:"reported_agent,omitempty" jsonschema:"optional agent name recorded in sites_events"`
 }
@@ -258,13 +258,13 @@ type mcpQueryInput struct {
 }
 
 func addMCPTools(server *mcp.Server, api http.Handler, cfg *appconfig.PublicConfig) {
-	addMCPTool(server, api, cfg, "sites_read", "Read workspace info, releases, files, Media Library items, redirects, Rybbit-style analytics summaries, forms, contact submissions, or audit events.", true, func(c *Client, in mcpSitesReadInput) (any, error) {
+	addMCPTool(server, api, cfg, "sites_read", "Read workspace info, releases, files, Media Library items, redirects, Rybbit-style analytics summaries, forms, contact submissions, audit events, or wake webhook status.", true, func(c *Client, in mcpSitesReadInput) (any, error) {
 		if strings.TrimSpace(in.Op) == "" {
 			return nil, mcpDiagnosticError("invalid_input", "op is required")
 		}
 		return c.SitesRead(strings.TrimSpace(in.Op), in.Input)
 	})
-	addMCPTool(server, api, cfg, "sites_write", "Publish atomic static site releases, edit or patch files, create one-time upload links, roll back releases, manage redirects/forms/media, and triage contact submissions.", false, func(c *Client, in mcpSitesWriteInput) (any, error) {
+	addMCPTool(server, api, cfg, "sites_write", "Publish atomic static site releases, edit or patch files, create one-time upload links, roll back releases, manage redirects/forms/media, configure and test Resend/form/wake webhooks, and triage contact submissions.", false, func(c *Client, in mcpSitesWriteInput) (any, error) {
 		if strings.TrimSpace(in.Op) == "" {
 			return nil, mcpDiagnosticError("invalid_input", "op is required")
 		}

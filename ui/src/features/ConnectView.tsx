@@ -171,6 +171,11 @@ export function ConnectView({
     setResendKey("");
   };
 
+  const handleClearResendKey = async () => {
+    await updateSiteSetting({ resend_api_key: "" }, "Resend API key cleared");
+    setResendKey("");
+  };
+
   const cursorEnabled = exceptions.includes(CURSOR_CALLBACK_URI);
   const workflowPrompt = buildEndToEndAgentPrompt(workspace);
 
@@ -526,9 +531,21 @@ export function ConnectView({
                   className="pc-input text-base sm:text-xs"
                 />
               </div>
-              <Button type="submit" variant="secondary" size="sm">
-                Save Resend settings
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button type="submit" variant="secondary" size="sm">
+                  Save Resend settings
+                </Button>
+                {workspace.settings.resend_configured && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => void handleClearResendKey()}
+                  >
+                    Clear API key
+                  </Button>
+                )}
+              </div>
             </form>
           </details>
         </section>

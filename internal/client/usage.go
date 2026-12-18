@@ -33,9 +33,9 @@ Setup, server and backups:
                        install the agent skill with this computer's paths
 
 Sites (reads use custom ops, SQL, and full-text search; every app request needs a sign-in):
-  read OP [JSON|-]                   run a read op (workspace.info, release.list, release.get, file.get, media.list, redirects.list, analytics.summary, forms.list, submissions.list, events.list)
+  read OP [JSON|-]                   run a read op (workspace.info, release.list, release.get, file.get, media.list, redirects.list, analytics.summary, forms.list, submissions.list, events.list, wake_webhook.get)
   write OP [JSON|-] [--idempotency-key KEY] [--agent NAME]
-                                     run a write op (release.publish, release.rollback, file.put, file.patch, upload_link.create, redirect.*, form.*, submission.update, settings.update)
+                                     run a write op (release.publish, release.rollback, file.put, file.patch, upload_link.create, redirect.*, form.*, submission.update, settings.update, wake_webhook.*)
   search TERMS [--index files|submissions|media] [--limit N] [--offset N --generation G]
                                      full-text search across files, submissions, or media
   sql|query SQL|-                    run one read-only SELECT

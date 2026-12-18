@@ -46,6 +46,10 @@ By design (for domain security and accountability), PocketContext Sites **never*
    - Optionally call `window.pcsites?.track("cv_download")` on important CTAs.
    - Query live visitors and traffic breakdowns via `sites_read(op: "analytics.summary", input: {"period": "24h"})` or run ad-hoc SQL with `sites_query`.
 
-## Security Boundaries
-- Never expose or ask for notification webhook URLs or Resend API keys in chat — those are configured privately in the PocketContext Sites app.
+## Notifications & Security Boundaries
+- **Resend email alerts, form webhooks, and cloud agent wake webhooks** have full UI / API / MCP parity:
+  - Configure Resend with `sites_write(op: "settings.update", input: {"resend_api_key": "re_...", "resend_from_email": "alerts@yourdomain.com"})`.
+  - Configure per-form alerts with `sites_write(op: "form.update", input: {"slug": "contact", "notify_webhook_url": "https://...", "notify_webhook_format": "auto", "notify_email_to": "you@example.com"})` and test with `sites_write(op: "form.test_alert", input: {"slug": "contact"})`.
+  - Inspect/configure/test cloud agent wake webhooks with `sites_read(op: "wake_webhook.get")`, `sites_write(op: "wake_webhook.update", ...)`, and `sites_write(op: "wake_webhook.test", ...)`.
+- Notification credentials (`resend_api_key`, `notify_webhook_url`, wake webhook URL/secret) are **write-only** — never returned in MCP reads, SQL queries, or portable backups.
 - `sites_query` is strictly read-only SQL over the tables returned by `sites_schema`.

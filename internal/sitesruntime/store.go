@@ -15,6 +15,7 @@ import (
 
 	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"github.com/pocketcontext-labs/pocketcontext-core/wakewebhook"
 )
 
 func recordAuditEvent(app core.App, eventType, actor, reportedAgent, releaseID string, detail map[string]any) {
@@ -427,6 +428,13 @@ func handleRead(app core.App, r *http.Request, projectDir, op string, in map[str
 			})
 		}
 		return map[string]any{"items": items}, nil
+
+	case "wake_webhook.get":
+		d := wakewebhook.FromApp(app)
+		if d == nil {
+			return nil, badRequest("Wake webhook dispatcher unavailable.")
+		}
+		return d.Status(), nil
 
 	default:
 		return nil, badRequest(fmt.Sprintf("Unknown read op %q.", op))
@@ -887,11 +895,9 @@ func executeWrite(ctx context.Context, app core.App, r *http.Request, projectDir
 			}
 			rec.Set("success_redirect", redir)
 		}
-		// Notification secrets are strictly owner-only (never passed through LLM/MCP context).
+		// Notification credentials are write-only (stored Hidden, never returned by reads/SQL/backups)
+		// and configurable with full UI / API / MCP parity for the owner role.
 		if _, hasWH := in["notify_webhook_url"]; hasWH {
-			if actor != "owner" {
-				return nil, forbidden("Notification webhook URLs can only be configured in the PocketContext Sites app.")
-			}
 			wh := strArg(in, "notify_webhook_url")
 			if wh != "" {
 				if err := validatePublicWebhookURL(wh); err != nil {
@@ -909,9 +915,6 @@ func executeWrite(ctx context.Context, app core.App, r *http.Request, projectDir
 			}
 		}
 		if _, hasEmail := in["notify_email_to"]; hasEmail {
-			if actor != "owner" {
-				return nil, forbidden("Notification email settings can only be configured in the PocketContext Sites app.")
-			}
 			rec.Set("notify_email_to", truncateStr(strArg(in, "notify_email_to"), 160))
 		}
 		if err := app.Save(rec); err != nil {
@@ -921,9 +924,6 @@ func executeWrite(ctx context.Context, app core.App, r *http.Request, projectDir
 		return recordToSiteForm(rec), nil
 
 	case "form.test_alert":
-		if actor != "owner" {
-			return nil, forbidden("Test alerts can only be sent from the PocketContext Sites app.")
-		}
 		slug := strArg(in, "slug")
 		if slug == "" {
 			slug = "contact"
@@ -1014,15 +1014,9 @@ func executeWrite(ctx context.Context, app core.App, r *http.Request, projectDir
 			rec.Set("analytics_retention_days", days)
 		}
 		if _, ok := in["resend_api_key"]; ok {
-			if actor != "owner" {
-				return nil, forbidden("Resend API key can only be configured in the PocketContext Sites app.")
-			}
 			rec.Set("resend_api_key", strArg(in, "resend_api_key"))
 		}
 		if _, ok := in["resend_from_email"]; ok {
-			if actor != "owner" {
-				return nil, forbidden("Resend sender email can only be configured in the PocketContext Sites app.")
-			}
 			rec.Set("resend_from_email", truncateStr(strArg(in, "resend_from_email"), 160))
 		}
 		if rawExc, ok := in["mcp_redirect_exceptions"]; ok {
@@ -1050,6 +1044,63 @@ func executeWrite(ctx context.Context, app core.App, r *http.Request, projectDir
 		}
 		recordAuditEvent(app, "settings.update", actor, reportedAgent, "", map[string]any{"revision": rec.GetInt("revision")})
 		return getSettings(app), nil
+
+	case "wake_webhook.update":
+		d := wakewebhook.FromApp(app)
+		if d == nil {
+			return nil, badRequest("Wake webhook dispatcher unavailable.")
+		}
+		var upd wakewebhook.UpdateInput
+		if b, ok := boolArg(in, "enabled"); ok {
+			upd.Enabled = &b
+		}
+		if _, ok := in["url"]; ok {
+			u := strArg(in, "url")
+			upd.URL = &u
+		}
+		if _, ok := in["secret"]; ok {
+			s := strArg(in, "secret")
+			upd.Secret = &s
+		}
+		if rawTopics, ok := in["topics"]; ok {
+			topics := []string{}
+			if arr, ok := rawTopics.([]any); ok {
+				for _, item := range arr {
+					if s, ok := item.(string); ok {
+						topics = append(topics, s)
+					}
+				}
+			}
+			upd.Topics = &topics
+		}
+		if b, ok := boolArg(in, "clear"); ok {
+			upd.Clear = b
+		}
+		status, err := d.Update(upd)
+		if err != nil {
+			return nil, badRequest(err.Error())
+		}
+		recordAuditEvent(app, "wake_webhook.update", actor, reportedAgent, "", map[string]any{
+			"enabled":        status.Enabled,
+			"url_configured": status.URLConfigured,
+			"clear":          upd.Clear,
+		})
+		return status, nil
+
+	case "wake_webhook.test":
+		d := wakewebhook.FromApp(app)
+		if d == nil {
+			return nil, badRequest("Wake webhook dispatcher unavailable.")
+		}
+		res, err := d.Test(r.Context(), strArg(in, "topic_id"))
+		if err != nil {
+			return nil, badRequest(err.Error())
+		}
+		recordAuditEvent(app, "wake_webhook.test", actor, reportedAgent, "", map[string]any{
+			"ok":          res.OK,
+			"status_code": res.StatusCode,
+		})
+		return res, nil
 
 	default:
 		return nil, badRequest(fmt.Sprintf("Unknown write op %q.", op))

@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"ganigeorgiev.com/pocketbase/pocketbase/tests"
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/router"
+	"github.com/pocketcontext-labs/pocketcontext-core/wakewebhook"
 )
 
 func newTestSitesApp(t *testing.T) (*tests.TestApp, string, http.Handler) {
@@ -36,6 +38,12 @@ func newTestSitesApp(t *testing.T) (*tests.TestApp, string, http.Handler) {
 	eng := NewAnalyticsEngine(app)
 	app.Store().Set(analyticsEngineStoreKey, eng)
 	t.Cleanup(eng.Stop)
+
+	wakeHook := wakewebhook.New(wakewebhook.Config{
+		StorePath: filepath.Join(t.TempDir(), "sites-wake-webhook.json"),
+		AppName:   "sites",
+	})
+	wakeHook.Attach(app)
 
 	r := router.NewRouter(func(w http.ResponseWriter, req *http.Request) (*core.RequestEvent, router.EventCleanupFunc) {
 		ev := &core.RequestEvent{App: app}
@@ -377,5 +385,116 @@ func TestWorkspaceInfoAndPublishDeliveryNoticesWithoutAndWithCustomDomain(t *tes
 				t.Fatalf("did not expect warning when custom domain is live: %+v", rbMap)
 			}
 		})
+	}
+}
+
+func TestResendFormAlertsAndWakeWebhookAgentMCPParity(t *testing.T) {
+	app, projectDir, _ := newTestSitesApp(t)
+	req := httptest.NewRequest(http.MethodPost, "https://studio.example.test/api/sites/agent-write", nil)
+
+	// 1. Agent/MCP can configure Resend settings, and API key remains write-only.
+	setOut, err := handleWrite(app, req, projectDir, "settings.update", map[string]any{
+		"resend_api_key":    "re_test_secret_12345",
+		"resend_from_email": "alerts@portochiaro.example",
+	}, "agent", "test-agent", "")
+	if err != nil {
+		t.Fatalf("agent settings.update Resend failed: %v", err)
+	}
+	settings := setOut.(SiteSettings)
+	if !settings.ResendConfigured || settings.ResendFromEmail != "alerts@portochiaro.example" {
+		t.Fatalf("unexpected Resend settings: %+v", settings)
+	}
+	rawJSON, _ := json.Marshal(settings)
+	if strings.Contains(string(rawJSON), "re_test_secret_12345") {
+		t.Fatalf("Resend API key leaked in JSON response: %s", rawJSON)
+	}
+
+	// 2. Agent/MCP can configure form webhook & email alerts, still enforcing SSRF protection.
+	if _, err := handleWrite(app, req, projectDir, "form.update", map[string]any{
+		"slug":               "contact",
+		"notify_webhook_url": "http://127.0.0.1:9999/hook",
+	}, "agent", "test-agent", ""); err == nil {
+		t.Fatalf("expected SSRF rejection for loopback webhook URL")
+	}
+
+	formOut, err := handleWrite(app, req, projectDir, "form.update", map[string]any{
+		"slug":                  "contact",
+		"notify_webhook_url":    "https://hooks.slack.com/services/T000/B000/secret",
+		"notify_webhook_format": "slack",
+		"notify_email_to":       "owner@portochiaro.example",
+	}, "agent", "test-agent", "")
+	if err != nil {
+		t.Fatalf("agent form.update alerts failed: %v", err)
+	}
+	form := formOut.(SiteForm)
+	if !form.WebhookConfigured || form.NotifyWebhookFormat != "slack" || form.NotifyEmailTo != "owner@portochiaro.example" {
+		t.Fatalf("unexpected updated form: %+v", form)
+	}
+	formJSON, _ := json.Marshal(form)
+	if strings.Contains(string(formJSON), "hooks.slack.com") {
+		t.Fatalf("notify_webhook_url leaked in form response: %s", formJSON)
+	}
+
+	// 3. Clearing form webhook & email + Resend key via agent works, and form.test_alert is allowed (returns 400 unconfigured, NOT 403).
+	if _, err := handleWrite(app, req, projectDir, "form.update", map[string]any{
+		"slug":               "contact",
+		"notify_webhook_url": "",
+		"notify_email_to":    "",
+	}, "agent", "test-agent", ""); err != nil {
+		t.Fatalf("agent clearing form alerts failed: %v", err)
+	}
+	if _, err := handleWrite(app, req, projectDir, "form.test_alert", map[string]any{
+		"slug": "contact",
+	}, "agent", "test-agent", ""); err == nil || !strings.Contains(err.Error(), "No webhook URL or email recipient") {
+		t.Fatalf("expected 400 unconfigured from agent form.test_alert (not 403), got: %v", err)
+	}
+
+	// 4. Wake webhook parity: wake_webhook.get, wake_webhook.update, wake_webhook.test via agent/MCP.
+	statusOut, err := handleRead(app, req, projectDir, "wake_webhook.get", map[string]any{})
+	if err != nil {
+		t.Fatalf("wake_webhook.get failed: %v", err)
+	}
+	st := statusOut.(wakewebhook.Status)
+	if st.Enabled || st.URLConfigured {
+		t.Fatalf("expected unconfigured initial wake webhook, got %+v", st)
+	}
+
+	if _, err := handleWrite(app, req, projectDir, "wake_webhook.update", map[string]any{
+		"enabled": true,
+		"url":     "http://127.0.0.1:8080/wake",
+	}, "agent", "test-agent", ""); err == nil {
+		t.Fatalf("expected SSRF/HTTPS rejection for loopback wake webhook URL")
+	}
+
+	updOut, err := handleWrite(app, req, projectDir, "wake_webhook.update", map[string]any{
+		"enabled": true,
+		"url":     "https://hooks.example.com/wake/secret-path",
+		"secret":  "whsec_super_secret_token",
+		"topics":  []any{"contact"},
+	}, "agent", "test-agent", "")
+	if err != nil {
+		t.Fatalf("agent wake_webhook.update failed: %v", err)
+	}
+	st = updOut.(wakewebhook.Status)
+	if !st.Enabled || !st.URLConfigured || !st.SecretConfigured || st.ReceiverHost != "hooks.example.com" || len(st.Topics) != 1 || st.Topics[0] != "contact" {
+		t.Fatalf("unexpected wake webhook status: %+v", st)
+	}
+	stJSON, _ := json.Marshal(st)
+	if strings.Contains(string(stJSON), "secret-path") || strings.Contains(string(stJSON), "whsec_super_secret_token") {
+		t.Fatalf("wake webhook credentials leaked in status JSON: %s", stJSON)
+	}
+
+	// Clear wake webhook cleanly and verify wake_webhook.test returns validation error (not 403).
+	clearOut, err := handleWrite(app, req, projectDir, "wake_webhook.update", map[string]any{
+		"clear": true,
+	}, "agent", "test-agent", "")
+	if err != nil {
+		t.Fatalf("agent wake_webhook.update clear failed: %v", err)
+	}
+	if clearOut.(wakewebhook.Status).URLConfigured {
+		t.Fatalf("expected cleared wake webhook, got %+v", clearOut)
+	}
+	if _, err := handleWrite(app, req, projectDir, "wake_webhook.test", map[string]any{}, "agent", "test-agent", ""); err == nil {
+		t.Fatalf("expected error testing unconfigured wake webhook")
 	}
 }

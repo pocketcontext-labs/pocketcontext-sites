@@ -103,8 +103,17 @@ export function InboxView({
   // Edit active form alert config
   const [editFormSlug, setEditFormSlug] = useState("contact");
   const [webhookUrl, setWebhookUrl] = useState("");
+  const [webhookFormat, setWebhookFormat] = useState("auto");
   const [notifyEmail, setNotifyEmail] = useState("");
   const [savingForm, setSavingForm] = useState(false);
+
+  const activeEditForm = forms.find((f) => f.slug === editFormSlug) || null;
+
+  useEffect(() => {
+    setNotifyEmail(activeEditForm?.notify_email_to || "");
+    setWebhookFormat(activeEditForm?.notify_webhook_format || "auto");
+    setWebhookUrl("");
+  }, [editFormSlug, activeEditForm?.notify_email_to, activeEditForm?.notify_webhook_format]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -195,6 +204,7 @@ export function InboxView({
       const patch: Record<string, unknown> = {
         slug: editFormSlug,
         notify_email_to: notifyEmail.trim(),
+        notify_webhook_format: webhookFormat,
       };
       if (webhookUrl.trim()) {
         patch.notify_webhook_url = webhookUrl.trim();
@@ -205,6 +215,20 @@ export function InboxView({
       toast({ title: "Alert settings saved" });
     } catch (err) {
       toast({ title: "Could not save alerts", description: message(err) });
+    } finally {
+      setSavingForm(false);
+    }
+  };
+
+  const handleClearWebhook = async () => {
+    setSavingForm(true);
+    try {
+      await api.updateForm({ slug: editFormSlug, notify_webhook_url: "" });
+      setWebhookUrl("");
+      await load();
+      toast({ title: "Webhook URL cleared" });
+    } catch (err) {
+      toast({ title: "Could not clear webhook", description: message(err) });
     } finally {
       setSavingForm(false);
     }
@@ -354,13 +378,32 @@ export function InboxView({
                 </select>
               </div>
               <form onSubmit={(e) => void handleSaveAlerts(e)} className="space-y-2.5">
-                <input
-                  type="url"
-                  value={webhookUrl}
-                  onChange={(e) => setWebhookUrl(e.target.value)}
-                  placeholder="https://hooks.slack.com/... or Discord/ntfy webhook URL (write-only)"
-                  className="pc-input text-xs w-full"
-                />
+                <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2">
+                  <input
+                    type="url"
+                    value={webhookUrl}
+                    onChange={(e) => setWebhookUrl(e.target.value)}
+                    placeholder={
+                      activeEditForm?.webhook_configured
+                        ? "Saved (••••••••) — enter new URL to replace"
+                        : "https://hooks.slack.com/... or Discord/ntfy webhook URL (write-only)"
+                    }
+                    className="pc-input text-xs w-full"
+                  />
+                  <select
+                    value={webhookFormat}
+                    onChange={(e) => setWebhookFormat(e.target.value)}
+                    aria-label="Webhook format"
+                    className="rounded border border-[var(--pc-border-strong)] bg-[var(--pc-surface)] px-2 py-1.5 text-xs font-mono"
+                  >
+                    <option value="auto">auto</option>
+                    <option value="generic">generic</option>
+                    <option value="slack">slack</option>
+                    <option value="discord">discord</option>
+                    <option value="telegram">telegram</option>
+                    <option value="ntfy">ntfy</option>
+                  </select>
+                </div>
                 <input
                   type="email"
                   value={notifyEmail}
@@ -368,13 +411,23 @@ export function InboxView({
                   placeholder="Optional Resend alert email (requires Resend key in Settings)"
                   className="pc-input text-xs w-full"
                 />
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Button type="submit" variant="primary" size="sm" disabled={savingForm}>
                     Save alerts
                   </Button>
                   <Button variant="secondary" size="sm" onClick={() => void handleTestAlert()}>
                     <Send size={13} /> Send test
                   </Button>
+                  {activeEditForm?.webhook_configured && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={savingForm}
+                      onClick={() => void handleClearWebhook()}
+                    >
+                      Clear webhook
+                    </Button>
+                  )}
                 </div>
               </form>
 
