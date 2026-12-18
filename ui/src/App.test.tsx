@@ -1,4 +1,4 @@
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { api, pb } from "./api";
@@ -80,6 +80,40 @@ describe("App Drop SSO callback fragment cleanup", () => {
       active_release_id: "",
     });
     vi.spyOn(api, "readRedirects").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "readForms").mockResolvedValue({
+      items: [
+        {
+          id: "form1",
+          slug: "contact",
+          name: "Contact",
+          endpoint_path: "/_s/forms/contact",
+          enabled: true,
+          honeypot_field: "_hp",
+          min_submit_ms: 1500,
+          webhook_configured: false,
+          notify_webhook_format: "auto",
+          submissions_count: 0,
+          unread_count: 0,
+          created: "2026-12-18 00:00:00Z",
+        },
+      ],
+    });
+    vi.spyOn(api, "wakeStatus").mockResolvedValue({
+      mode: "drop",
+      configured: true,
+      wake_path: "/.well-known/drop/wake",
+      wake_host: "sites.example.test",
+      subscribers_total: 0,
+      wildcard_subscribers: 0,
+      connected_topics: [],
+    });
+    vi.spyOn(api, "wakeWebhookStatus").mockResolvedValue({
+      enabled: false,
+      url_configured: false,
+      secret_configured: false,
+      topics: [],
+      last_test_ok: false,
+    });
   });
 
   afterEach(() => {
@@ -172,5 +206,26 @@ describe("App Drop SSO callback fragment cleanup", () => {
       await siteView.findByText(/Ready · Domain required/i),
     ).toBeInTheDocument();
     expect(siteView.queryByText(/^Live$/)).not.toBeInTheDocument();
+  });
+
+  it("groups Connect & Settings into General, Notifications, Webhooks, and MCP tabs and hides Local CLI on Drop", async () => {
+    window.history.replaceState(null, "", "/#/connect");
+    const view = render(<App />);
+
+    expect(await view.findByRole("tab", { name: "General" })).toHaveAttribute("aria-selected", "true");
+    expect(view.getByRole("heading", { name: "Custom domain" })).toBeInTheDocument();
+    expect(view.getByRole("heading", { name: "Site & analytics settings" })).toBeInTheDocument();
+
+    fireEvent.click(view.getByRole("tab", { name: "Notifications" }));
+    expect(await view.findByRole("heading", { name: "Email provider (Resend)" })).toBeInTheDocument();
+    expect(view.getByRole("heading", { name: /Form alerts/i })).toBeInTheDocument();
+
+    fireEvent.click(view.getByRole("tab", { name: "Webhooks" }));
+    expect(await view.findByRole("heading", { name: "Wake agents automatically" })).toBeInTheDocument();
+
+    fireEvent.click(view.getByRole("tab", { name: "MCP" }));
+    expect(await view.findByRole("heading", { name: "Connect via MCP" })).toBeInTheDocument();
+    expect(view.getByRole("heading", { name: "Connected apps" })).toBeInTheDocument();
+    expect(view.queryByText(/Local CLI & Agent Skill/i)).not.toBeInTheDocument();
   });
 });

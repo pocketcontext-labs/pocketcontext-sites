@@ -20,7 +20,7 @@ import type { WorkspaceInfo } from "./sites/types";
 import { OverviewView } from "./features/OverviewView";
 import { InboxView } from "./features/InboxView";
 import { SiteView } from "./features/SiteView";
-import { ConnectView } from "./features/ConnectView";
+import { ConnectView, type ConnectTab } from "./features/ConnectView";
 import { BackupsDialog } from "./features/BackupsDialog";
 import {
   browserNavigation,
@@ -56,6 +56,7 @@ export default function App() {
   });
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [backupsOpen, setBackupsOpen] = useState(false);
+  const [connectTab, setConnectTab] = useState<ConnectTab>("general");
 
   const signinHash = isSigninHash(hash) ? hash : "";
   const oauthTarget = signinHash ? oauthTargetFromHash(signinHash) : null;
@@ -347,7 +348,15 @@ export default function App() {
               onOpenSiteTab={() => navigate("site")}
             />
           )}
-          {route === "inbox" && <InboxView onUnreadChange={loadWorkspace} />}
+          {route === "inbox" && (
+            <InboxView
+              onUnreadChange={loadWorkspace}
+              onOpenNotifications={() => {
+                setConnectTab("notifications");
+                navigate("connect");
+              }}
+            />
+          )}
           {route === "site" && (
             <SiteView workspace={workspace} onRefreshWorkspace={loadWorkspace} />
           )}
@@ -355,6 +364,8 @@ export default function App() {
             <ConnectView
               workspace={workspace}
               connection={connection}
+              activeTab={connectTab}
+              onTabChange={setConnectTab}
               onRetryConnection={() => void checkConnection()}
               onRefreshWorkspace={loadWorkspace}
             />

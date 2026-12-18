@@ -97,7 +97,7 @@ export function WakeWatcherCard({ scopes }: { scopes: WakeScopeOption[] }) {
     '- If "test" is true (or "event" is "test"): reply briefly confirming that the PocketContext Sites webhook is connected and ready.',
     `- If "event" is "submission.received"${selectedFormLabel ? ` (for contact form "${selectedFormLabel}")` : ""}: use sites_read (submissions.get with "record_id", or submissions.list with status="unread") to read the full contact message, summarize who wrote and what they asked, and suggest a reply.`,
     "",
-    "Important security rule: I will copy the Webhook URL and Webhook Secret directly from Grok into PocketContext Sites in my browser. Never ask me to paste, print, or share the Webhook URL or Secret in chat or MCP.",
+    "Security note: Webhook URL and Secret are write-only in PocketContext Sites — never print or echo credentials back in replies or logs.",
   ].join("\n");
 
   const copyPrompt = async () => {
@@ -368,7 +368,7 @@ export function WakeWatcherCard({ scopes }: { scopes: WakeScopeOption[] }) {
               1. Create a webhook in your agent
             </div>
             <p className="text-xs text-[var(--pc-text-muted)]">
-              Paste this prompt into Grok Bot or Cursor (after adding the MCP URL above).
+              Paste this prompt into Grok Bot or Cursor (after adding the MCP URL from the MCP tab).
             </p>
             <div className="flex flex-wrap items-center gap-2">
               <Button variant="secondary" size="sm" onClick={() => void copyPrompt()}>
@@ -495,7 +495,7 @@ export function WakeWatcherCard({ scopes }: { scopes: WakeScopeOption[] }) {
             </div>
 
             <p className="text-xs text-[var(--pc-text-muted)]">
-              Stored privately for your account only — never exposed to MCP, SQL, or backups.
+              Write-only credentials — stored privately outside SQL and backups, never returned in reads. Configurable via UI, API, and MCP.
             </p>
           </form>
 
