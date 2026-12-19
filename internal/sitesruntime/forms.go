@@ -3,6 +3,9 @@ package sitesruntime
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -216,6 +219,7 @@ func handlePublicFormSubmission(re *core.RequestEvent, slug string, perMinLim, p
 		}
 		// Fire async notification (webhook / optional Resend) without blocking the visitor.
 		webhookURL := strings.TrimSpace(formRec.GetString("notify_webhook_url"))
+		webhookSecret := strings.TrimSpace(formRec.GetString("notify_webhook_secret"))
 		webhookFmt := strings.TrimSpace(formRec.GetString("notify_webhook_format"))
 		emailTo := strings.TrimSpace(formRec.GetString("notify_email_to"))
 		resendKey, resendFrom := getResendConfig(re.App)
@@ -225,7 +229,7 @@ func handlePublicFormSubmission(re *core.RequestEvent, slug string, perMinLim, p
 			siteDomain = re.Request.Host
 		}
 		if webhookURL != "" {
-			go sendFormWebhook(webhookURL, webhookFmt, siteDomain, subCopy)
+			go deliverFormWebhookWithRetry(re.App, formRec.Id, webhookURL, webhookFmt, webhookSecret, siteDomain, subCopy)
 		}
 		if emailTo != "" && resendKey != "" {
 			go sendFormResendEmail(resendKey, resendFrom, emailTo, siteDomain, subCopy)
@@ -363,13 +367,51 @@ func firstNonEmptyField(fields map[string]any, keys ...string) string {
 	return ""
 }
 
+const (
+	PocketContextSignatureHeader = "X-PocketContext-Signature"
+	PocketContextEventHeader     = "X-PocketContext-Event"
+	PocketContextDeliveryHeader  = "X-PocketContext-Delivery"
+	maxWebhookSecretBytes        = 1024
+)
+
+var (
+	// Test-only hooks for loopback webhook delivery verification.
+	allowPrivateWebhookForTest bool
+	webhookRetryBaseDelay      = 2 * time.Second
+)
+
+func validateWebhookSecret(raw string) error {
+	if len(raw) > maxWebhookSecretBytes {
+		return errors.New("webhook signing secret is too long (max 1024 bytes)")
+	}
+	if strings.ContainsAny(raw, "\r\n\x00") {
+		return errors.New("webhook signing secret contains invalid characters")
+	}
+	return nil
+}
+
+func signWebhookPayload(secret string, body []byte) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write(body)
+	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+}
+
 func validatePublicWebhookURL(raw string) error {
 	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
+	if err != nil || u.Hostname() == "" || u.User != nil {
+		return errors.New("webhook URL must be a valid https:// URL")
+	}
+	if allowPrivateWebhookForTest {
+		if u.Scheme != "https" && u.Scheme != "http" {
+			return errors.New("webhook URL must be http:// or https://")
+		}
+		return nil
+	}
+	if u.Scheme != "https" {
 		return errors.New("webhook URL must be a valid https:// URL")
 	}
 	host := strings.ToLower(u.Hostname())
-	if host == "localhost" || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
+	if host == "localhost" || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") || strings.HasSuffix(host, ".localhost") {
 		return errors.New("webhook URL must target a public internet host")
 	}
 	if ip := net.ParseIP(host); ip != nil && isPrivateOrLocalIP(ip) {
@@ -383,11 +425,18 @@ func isPrivateOrLocalIP(ip net.IP) bool {
 }
 
 func safeOutboundClient() *http.Client {
-	dialer := &net.Dialer{Timeout: 4 * time.Second}
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
 	return &http.Client{
-		Timeout: 6 * time.Second,
+		Timeout: 12 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
 		Transport: &http.Transport{
+			Proxy: nil,
 			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				if allowPrivateWebhookForTest {
+					return dialer.DialContext(ctx, network, addr)
+				}
 				host, port, err := net.SplitHostPort(addr)
 				if err != nil {
 					return nil, err
@@ -407,9 +456,55 @@ func safeOutboundClient() *http.Client {
 	}
 }
 
-func sendFormWebhook(rawURL, format, siteDomain string, sub SiteSubmission) error {
+func sanitizeWebhookError(err error, rawURL, secret string) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	if rawURL != "" {
+		msg = strings.ReplaceAll(msg, rawURL, "[webhook-url]")
+	}
+	if secret != "" {
+		msg = strings.ReplaceAll(msg, secret, "[redacted]")
+	}
+	return truncateStr(strings.TrimSpace(msg), 240)
+}
+
+func recordFormWebhookTelemetry(app core.App, formID string, status int, errMsg string) {
+	if app == nil || formID == "" {
+		return
+	}
+	rec, err := app.FindRecordById("site_forms", formID)
+	if err != nil {
+		return
+	}
+	rec.Set("webhook_last_status", status)
+	rec.Set("webhook_last_error", truncateStr(errMsg, 240))
+	rec.Set("webhook_last_delivery_at", utcNowRFC3339())
+	_ = app.Save(rec)
+}
+
+func deliverFormWebhookWithRetry(app core.App, formID, rawURL, format, secret, siteDomain string, sub SiteSubmission) {
+	var status int
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			time.Sleep(time.Duration(attempt) * webhookRetryBaseDelay)
+		}
+		status, err = sendFormWebhook(rawURL, format, secret, siteDomain, sub, false)
+		if err == nil && status >= 200 && status < 300 {
+			break
+		}
+		if status >= 400 && status < 500 && status != http.StatusTooManyRequests {
+			break
+		}
+	}
+	recordFormWebhookTelemetry(app, formID, status, sanitizeWebhookError(err, rawURL, secret))
+}
+
+func sendFormWebhook(rawURL, format, secret, siteDomain string, sub SiteSubmission, isTest bool) (int, error) {
 	if err := validatePublicWebhookURL(rawURL); err != nil {
-		return err
+		return 0, err
 	}
 	if format == "" || format == "auto" {
 		l := strings.ToLower(rawURL)
@@ -438,28 +533,40 @@ func sendFormWebhook(rawURL, format, siteDomain string, sub SiteSubmission) erro
 		contentType = "text/plain; charset=utf-8"
 		body = []byte(title + "\n" + line)
 	default:
-		body, _ = json.Marshal(map[string]any{
+		env := map[string]any{
 			"event":      "form.submission",
 			"site":       siteDomain,
 			"form":       sub.FormSlug,
 			"submission": sub,
-		})
+		}
+		if isTest {
+			env["test"] = true
+		}
+		body, _ = json.Marshal(env)
 	}
 	req, err := http.NewRequest(http.MethodPost, rawURL, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return 0, err
 	}
 	req.Header.Set("Content-Type", contentType)
-	req.Header.Set("User-Agent", "PocketContext-Sites/0.1")
+	req.Header.Set("User-Agent", "PocketContext-Sites/0.2")
+	req.Header.Set(PocketContextEventHeader, "form.submission")
+	if sub.ID != "" {
+		req.Header.Set(PocketContextDeliveryHeader, sub.ID)
+	}
+	if secret != "" {
+		req.Header.Set(PocketContextSignatureHeader, signWebhookPayload(secret, body))
+	}
 	resp, err := safeOutboundClient().Do(req)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	_ = resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		return fmt.Errorf("webhook returned HTTP %d", resp.StatusCode)
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return resp.StatusCode, fmt.Errorf("webhook returned HTTP %d", resp.StatusCode)
 	}
-	return nil
+	return resp.StatusCode, nil
 }
 
 func sendFormResendEmail(apiKey, fromEmail, toEmail, siteDomain string, sub SiteSubmission) error {

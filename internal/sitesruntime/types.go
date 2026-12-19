@@ -116,11 +116,15 @@ type SiteForm struct {
 	MinSubmitMs         int      `json:"min_submit_ms"`
 	RequireChallenge    bool     `json:"require_challenge"`
 	BlockedDomains      []string `json:"blocked_domains,omitempty"`
-	SuccessRedirect     string   `json:"success_redirect,omitempty"`
-	WebhookConfigured   bool     `json:"webhook_configured"`
-	NotifyWebhookFormat string   `json:"notify_webhook_format"`
-	NotifyEmailTo       string   `json:"notify_email_to,omitempty"`
-	EndpointPath        string   `json:"endpoint_path"`
+	SuccessRedirect         string   `json:"success_redirect,omitempty"`
+	WebhookConfigured       bool     `json:"webhook_configured"`
+	WebhookSecretConfigured bool     `json:"webhook_secret_configured"`
+	NotifyWebhookFormat     string   `json:"notify_webhook_format"`
+	NotifyEmailTo           string   `json:"notify_email_to,omitempty"`
+	WebhookLastStatus       int      `json:"webhook_last_status,omitempty"`
+	WebhookLastError        string   `json:"webhook_last_error,omitempty"`
+	WebhookLastDeliveryAt   string   `json:"webhook_last_delivery_at,omitempty"`
+	EndpointPath            string   `json:"endpoint_path"`
 	ChallengePath       string   `json:"challenge_path"`
 	SubmissionsCount    int      `json:"submissions_count,omitempty"`
 	UnreadCount         int      `json:"unread_count,omitempty"`

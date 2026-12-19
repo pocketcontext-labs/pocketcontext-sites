@@ -47,6 +47,12 @@ func init() {
 	}, func(app core.App) error {
 		return nil
 	}, "1820000200_form_antispam.js")
+
+	core.AppMigrations.Register(func(app core.App) error {
+		return ensureFormWebhookSigningSchema(app)
+	}, func(app core.App) error {
+		return nil
+	}, "1820000300_form_webhook_signing.js")
 }
 
 func signedInRule() *string {
@@ -189,8 +195,12 @@ func ensureSitesCollections(app core.App) error {
 			&core.TextField{Name: "blocked_domains", Max: 16384},
 			&core.TextField{Name: "success_redirect"},
 			&core.TextField{Name: "notify_webhook_url", Hidden: true},
+			&core.TextField{Name: "notify_webhook_secret", Hidden: true},
 			&core.TextField{Name: "notify_webhook_format"},
 			&core.TextField{Name: "notify_email_to"},
+			&core.NumberField{Name: "webhook_last_status", OnlyInt: true},
+			&core.TextField{Name: "webhook_last_error", Max: 512},
+			&core.TextField{Name: "webhook_last_delivery_at", Max: 64},
 		)
 		c.Indexes = types.JSONArray[string]{
 			"CREATE UNIQUE INDEX idx_site_forms_slug ON site_forms (slug)",
@@ -428,6 +438,34 @@ func ensureFormAntiSpamSchema(app core.App) error {
 			col.Indexes = append(col.Indexes, idx)
 			if err := app.Save(col); err != nil {
 				return fmt.Errorf("migrate site_submissions email index: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
+func ensureFormWebhookSigningSchema(app core.App) error {
+	if col, err := app.FindCollectionByNameOrId("site_forms"); err == nil {
+		changed := false
+		if col.Fields.GetByName("notify_webhook_secret") == nil {
+			col.Fields.Add(&core.TextField{Name: "notify_webhook_secret", Hidden: true})
+			changed = true
+		}
+		if col.Fields.GetByName("webhook_last_status") == nil {
+			col.Fields.Add(&core.NumberField{Name: "webhook_last_status", OnlyInt: true})
+			changed = true
+		}
+		if col.Fields.GetByName("webhook_last_error") == nil {
+			col.Fields.Add(&core.TextField{Name: "webhook_last_error", Max: 512})
+			changed = true
+		}
+		if col.Fields.GetByName("webhook_last_delivery_at") == nil {
+			col.Fields.Add(&core.TextField{Name: "webhook_last_delivery_at", Max: 64})
+			changed = true
+		}
+		if changed {
+			if err := app.Save(col); err != nil {
+				return fmt.Errorf("migrate site_forms webhook signing fields: %w", err)
 			}
 		}
 	}

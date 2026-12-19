@@ -119,6 +119,7 @@ export function ConnectView({
   const [forms, setForms] = useState<SiteForm[]>(workspace?.forms || []);
   const [editFormSlug, setEditFormSlug] = useState("contact");
   const [webhookUrl, setWebhookUrl] = useState("");
+  const [webhookSecret, setWebhookSecret] = useState("");
   const [webhookFormat, setWebhookFormat] = useState("auto");
   const [notifyEmail, setNotifyEmail] = useState("");
   const [savingForm, setSavingForm] = useState(false);
@@ -154,6 +155,7 @@ export function ConnectView({
     setNotifyEmail(activeEditForm?.notify_email_to || "");
     setWebhookFormat(activeEditForm?.notify_webhook_format || "auto");
     setWebhookUrl("");
+    setWebhookSecret("");
   }, [editFormSlug, activeEditForm?.notify_email_to, activeEditForm?.notify_webhook_format]);
 
   const formScopes: WakeScopeOption[] = forms.map((f) => ({
@@ -228,8 +230,12 @@ export function ConnectView({
       if (webhookUrl.trim()) {
         patch.notify_webhook_url = webhookUrl.trim();
       }
+      if (webhookSecret.trim()) {
+        patch.notify_webhook_secret = webhookSecret.trim();
+      }
       await api.updateForm(patch);
       setWebhookUrl("");
+      setWebhookSecret("");
       await Promise.all([loadForms(), onRefreshWorkspace()]);
       toast({ title: "Form alerts saved" });
     } catch (err) {
@@ -242,12 +248,27 @@ export function ConnectView({
   const handleClearWebhook = async () => {
     setSavingForm(true);
     try {
-      await api.updateForm({ slug: editFormSlug, notify_webhook_url: "" });
+      await api.updateForm({ slug: editFormSlug, notify_webhook_url: "", notify_webhook_secret: "" });
       setWebhookUrl("");
+      setWebhookSecret("");
       await Promise.all([loadForms(), onRefreshWorkspace()]);
-      toast({ title: "Webhook URL cleared" });
+      toast({ title: "Webhook cleared" });
     } catch (err) {
       toast({ title: "Could not clear webhook", description: message(err) });
+    } finally {
+      setSavingForm(false);
+    }
+  };
+
+  const handleClearWebhookSecret = async () => {
+    setSavingForm(true);
+    try {
+      await api.updateForm({ slug: editFormSlug, notify_webhook_secret: "" });
+      setWebhookSecret("");
+      await Promise.all([loadForms(), onRefreshWorkspace()]);
+      toast({ title: "Webhook signing secret cleared" });
+    } catch (err) {
+      toast({ title: "Could not clear signing secret", description: message(err) });
     } finally {
       setSavingForm(false);
     }
@@ -257,8 +278,10 @@ export function ConnectView({
     setTestingForm(true);
     try {
       const res = await api.testFormAlert(editFormSlug);
+      await Promise.all([loadForms(), onRefreshWorkspace()]);
       toast({ title: `Test alert sent (${res.sent.join(", ")})` });
     } catch (err) {
+      await Promise.all([loadForms(), onRefreshWorkspace()]);
       toast({ title: "Test alert failed", description: message(err) });
     } finally {
       setTestingForm(false);
@@ -513,7 +536,7 @@ export function ConnectView({
             </div>
 
             <p className="text-xs text-[var(--pc-text-muted)]">
-              Choose where new submissions to <code className="font-mono">POST /_s/forms/{editFormSlug}</code> are sent. Supports email (via Resend above) and Slack, Discord, Telegram, ntfy, or generic webhooks.
+              Choose where new submissions to <code className="font-mono">POST /_s/forms/{editFormSlug}</code> are sent. Supports email (via Resend above) and PocketContext Flow, Slack, Discord, Telegram, ntfy, or generic webhooks (signed with <code className="font-mono">X-PocketContext-Signature: sha256=…</code> when a secret is set).
             </p>
 
             <form onSubmit={(e) => void handleSaveAlerts(e)} className="space-y-3">
@@ -544,7 +567,7 @@ export function ConnectView({
                     placeholder={
                       activeEditForm?.webhook_configured
                         ? "Saved (••••••••) — enter new URL to replace"
-                        : "https://hooks.slack.com/... or Discord / ntfy URL"
+                        : "https://your-flow.pocketcontext.store/hooks/lead or Slack/Discord URL"
                     }
                     className="pc-input w-full text-base sm:text-xs font-mono text-[var(--pc-text)]"
                   />
@@ -567,6 +590,37 @@ export function ConnectView({
                 </label>
               </div>
 
+              <label className="block space-y-1 text-xs font-medium text-[var(--pc-text-muted)]">
+                <span>Webhook signing secret (optional, write-only HMAC-SHA256)</span>
+                <input
+                  type="password"
+                  value={webhookSecret}
+                  onChange={(e) => setWebhookSecret(e.target.value)}
+                  autoComplete="new-password"
+                  placeholder={
+                    activeEditForm?.webhook_secret_configured
+                      ? "Saved (••••••••) — enter new secret to replace"
+                      : "whsec_… (for PocketContext Flow X-PocketContext-Signature)"
+                  }
+                  className="pc-input w-full text-base sm:text-xs font-mono text-[var(--pc-text)]"
+                />
+              </label>
+
+              {activeEditForm?.webhook_last_delivery_at && (
+                <div className="rounded-lg border border-[var(--pc-border)] bg-[var(--pc-surface-subtle)]/50 px-3 py-2 text-[11px] flex flex-wrap items-center justify-between gap-2">
+                  <span className={activeEditForm.webhook_last_error ? "text-amber-700 dark:text-amber-300" : "text-[var(--pc-text-muted)]"}>
+                    Last webhook delivery:{" "}
+                    <strong className="font-mono">
+                      {activeEditForm.webhook_last_status ? `HTTP ${activeEditForm.webhook_last_status}` : "error"}
+                    </strong>
+                    {activeEditForm.webhook_last_error ? ` — ${activeEditForm.webhook_last_error}` : " — delivered"}
+                  </span>
+                  <span className="font-mono text-[var(--pc-text-muted)]">
+                    {activeEditForm.webhook_last_delivery_at.slice(0, 19).replace("T", " ")} UTC
+                  </span>
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center gap-2 pt-0.5">
                 <Button type="submit" variant="primary" size="sm" disabled={savingForm}>
                   {savingForm ? "Saving…" : "Save alerts"}
@@ -580,6 +634,17 @@ export function ConnectView({
                 >
                   <Send size={13} /> {testingForm ? "Sending…" : "Send test"}
                 </Button>
+                {activeEditForm?.webhook_secret_configured && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={savingForm}
+                    onClick={() => void handleClearWebhookSecret()}
+                  >
+                    Clear secret
+                  </Button>
+                )}
                 {activeEditForm?.webhook_configured && (
                   <Button
                     type="button"

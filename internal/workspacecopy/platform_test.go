@@ -41,7 +41,7 @@ func TestPlatformBackupAndRestoreRoundTrip(t *testing.T) {
 		CREATE TABLE site_blobs (id TEXT PRIMARY KEY, sha256 TEXT, size_bytes INTEGER);
 		CREATE TABLE site_media (id TEXT PRIMARY KEY, sha256 TEXT, archived_at TEXT);
 		CREATE TABLE sites_settings (id TEXT PRIMARY KEY, singleton TEXT, active_release_id TEXT, resend_api_key TEXT);
-		CREATE TABLE site_forms (id TEXT PRIMARY KEY, slug TEXT, notify_webhook_url TEXT);
+		CREATE TABLE site_forms (id TEXT PRIMARY KEY, slug TEXT, notify_webhook_url TEXT, notify_webhook_secret TEXT, webhook_last_status INTEGER, webhook_last_error TEXT, webhook_last_delivery_at TEXT);
 		CREATE TABLE analytics_salts (utc_day TEXT PRIMARY KEY, salt_hex TEXT);
 		CREATE TABLE site_upload_links (id TEXT PRIMARY KEY, token_hash TEXT);
 		CREATE TABLE sites_idempotency (id TEXT PRIMARY KEY);
@@ -51,7 +51,7 @@ func TestPlatformBackupAndRestoreRoundTrip(t *testing.T) {
 		INSERT INTO site_files VALUES ('f1', 'r1', '/index.html', '` + shaHex + `');
 		INSERT INTO site_blobs VALUES ('b1', '` + shaHex + `', 0);
 		INSERT INTO sites_settings VALUES ('s1', 'default', 'r1', 're_secret_key');
-		INSERT INTO site_forms VALUES ('fm1', 'contact', 'https://hooks.slack.com/secret');
+		INSERT INTO site_forms VALUES ('fm1', 'contact', 'https://hooks.slack.com/secret', 'whsec_secret', 202, '', '2026-12-10T00:00:00Z');
 		INSERT INTO analytics_salts VALUES ('2026-12-10', 'secret_salt');
 	`); err != nil {
 		t.Fatal(err)
@@ -93,19 +93,19 @@ func TestPlatformBackupAndRestoreRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer rdb.Close()
-	var email, msg, appID, webhook, resendKey string
+	var email, msg, appID, webhook, webhookSecret, resendKey string
 	var saltCount int
 	_ = rdb.QueryRow("SELECT email FROM users").Scan(&email)
 	_ = rdb.QueryRow("SELECT message FROM site_releases WHERE id='r1'").Scan(&msg)
 	_ = rdb.QueryRow("SELECT app_id FROM _sites_drop_identity").Scan(&appID)
-	_ = rdb.QueryRow("SELECT notify_webhook_url FROM site_forms WHERE id='fm1'").Scan(&webhook)
+	_ = rdb.QueryRow("SELECT notify_webhook_url, notify_webhook_secret FROM site_forms WHERE id='fm1'").Scan(&webhook, &webhookSecret)
 	_ = rdb.QueryRow("SELECT resend_api_key FROM sites_settings WHERE id='s1'").Scan(&resendKey)
 	_ = rdb.QueryRow("SELECT count(*) FROM analytics_salts").Scan(&saltCount)
 	if email != "new@example.test" || msg != "initial launch" || appID != "d-222222222222222" {
 		t.Fatalf("unexpected restored state: email=%q msg=%q appID=%q", email, msg, appID)
 	}
-	if webhook != "" || resendKey != "" || saltCount != 0 {
-		t.Fatalf("secrets were not scrubbed: webhook=%q resend=%q salts=%d", webhook, resendKey, saltCount)
+	if webhook != "" || webhookSecret != "" || resendKey != "" || saltCount != 0 {
+		t.Fatalf("secrets were not scrubbed: webhook=%q webhookSecret=%q resend=%q salts=%d", webhook, webhookSecret, resendKey, saltCount)
 	}
 	gotAsset, err := os.ReadFile(filepath.Join(dstRoot, "project", "storage", "sites-blobs", shaHex[:2], shaHex))
 	if err != nil || !bytes.Equal(gotAsset, assetBytes) {

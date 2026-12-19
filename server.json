@@ -74,6 +74,9 @@
       "success_redirect",
       "notify_webhook_format",
       "notify_email_to",
+      "webhook_last_status",
+      "webhook_last_error",
+      "webhook_last_delivery_at",
       "created",
       "updated"
     ],

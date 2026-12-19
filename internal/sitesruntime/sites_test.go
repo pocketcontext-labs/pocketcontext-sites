@@ -5,11 +5,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"ganigeorgiev.com/pocketbase/pocketbase/tests"
@@ -705,5 +708,111 @@ func TestFormAntiSpamChallengeHeuristicsBlocklistAndRepeatSpammer(t *testing.T) 
 	}, nil)
 	if second.Status != "spam" || second.SpamReason != "repeat_spammer" {
 		t.Fatalf("expected repeat_spammer auto-block, got status=%s reason=%q", second.Status, second.SpamReason)
+	}
+}
+
+func TestFormWebhookSigningRetryAndTelemetry(t *testing.T) {
+	app, projectDir, _ := newTestSitesApp(t)
+	prevAllow := allowPrivateWebhookForTest
+	prevDelay := webhookRetryBaseDelay
+	allowPrivateWebhookForTest = true
+	webhookRetryBaseDelay = 10 * time.Millisecond
+	t.Cleanup(func() {
+		allowPrivateWebhookForTest = prevAllow
+		webhookRetryBaseDelay = prevDelay
+	})
+
+	const secret = "whsec_sites_flow_test_0123456789abcdef"
+	var calls atomic.Int32
+	var gotSig, gotEvent, gotDelivery string
+	var gotBody []byte
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		body, _ := io.ReadAll(r.Body)
+		gotSig = r.Header.Get(PocketContextSignatureHeader)
+		gotEvent = r.Header.Get(PocketContextEventHeader)
+		gotDelivery = r.Header.Get(PocketContextDeliveryHeader)
+		gotBody = body
+		if n == 2 {
+			// Fail first retryable live attempt to verify backoff retry succeeds on attempt 2.
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	t.Cleanup(srv.Close)
+
+	req := httptest.NewRequest(http.MethodPost, "https://studio.example.test/api/sites/agent-write", nil)
+	out, err := handleWrite(app, req, projectDir, "form.update", map[string]any{
+		"slug":                  "contact",
+		"notify_webhook_url":    srv.URL + "/hooks/sites-lead",
+		"notify_webhook_secret": secret,
+		"notify_webhook_format": "generic",
+	}, "agent", "test-agent", "")
+	if err != nil {
+		t.Fatalf("form.update failed: %v", err)
+	}
+	form := out.(SiteForm)
+	if !form.WebhookConfigured || !form.WebhookSecretConfigured {
+		t.Fatalf("expected webhook url & secret configured, got %+v", form)
+	}
+	rawJSON, _ := json.Marshal(form)
+	if strings.Contains(string(rawJSON), secret) || strings.Contains(string(rawJSON), srv.URL) {
+		t.Fatalf("credentials leaked in SiteForm JSON: %s", rawJSON)
+	}
+
+	// 1. Test alert delivers signed payload with non-empty Payload + test:true and updates telemetry.
+	if _, err := handleWrite(app, req, projectDir, "form.test_alert", map[string]any{
+		"slug": "contact",
+	}, "agent", "test-agent", ""); err != nil {
+		t.Fatalf("form.test_alert failed: %v", err)
+	}
+	wantSig := signWebhookPayload(secret, gotBody)
+	if gotSig != wantSig {
+		t.Fatalf("signature mismatch: got %q want %q", gotSig, wantSig)
+	}
+	if gotEvent != "form.submission" || gotDelivery != "test" {
+		t.Fatalf("unexpected headers: event=%q delivery=%q", gotEvent, gotDelivery)
+	}
+	var env map[string]any
+	if err := json.Unmarshal(gotBody, &env); err != nil {
+		t.Fatalf("invalid json payload: %v", err)
+	}
+	if env["test"] != true {
+		t.Fatalf("expected test=true in test alert payload, got %v", env["test"])
+	}
+	subMap, _ := env["submission"].(map[string]any)
+	payloadMap, _ := subMap["payload"].(map[string]any)
+	if len(payloadMap) == 0 {
+		t.Fatalf("expected realistic non-empty submission.payload in test alert, got %s", gotBody)
+	}
+
+	// 2. Retry delivery succeeds after a transient 503 and records HTTP 202 telemetry.
+	rec, err := app.FindFirstRecordByData("site_forms", "slug", "contact")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deliverFormWebhookWithRetry(app, rec.Id, srv.URL+"/hooks/sites-lead", "generic", secret, "demo.example.test", SiteSubmission{
+		ID:          "sub_live_1",
+		FormID:      rec.Id,
+		FormSlug:    "contact",
+		Status:      "unread",
+		SenderName:  "Elena Rossi",
+		SenderEmail: "elena@northstar.io",
+		Summary:     "Enterprise rollout",
+		Payload:     map[string]any{"company": "Northstar Labs", "seat_count": 80},
+		Created:     utcNowRFC3339(),
+	})
+	if calls.Load() != 3 {
+		t.Fatalf("expected 1 test call + 2 retry calls = 3, got %d", calls.Load())
+	}
+	reloaded, err := app.FindRecordById("site_forms", rec.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sf := recordToSiteForm(reloaded)
+	if sf.WebhookLastStatus != http.StatusAccepted || sf.WebhookLastError != "" || sf.WebhookLastDeliveryAt == "" {
+		t.Fatalf("unexpected telemetry after retry: status=%d err=%q at=%q", sf.WebhookLastStatus, sf.WebhookLastError, sf.WebhookLastDeliveryAt)
 	}
 }

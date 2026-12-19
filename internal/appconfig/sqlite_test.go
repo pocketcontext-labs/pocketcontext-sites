@@ -142,7 +142,7 @@ func TestSQLReaderDeniesSQLiteInternalsAndSecrets(t *testing.T) {
 		CREATE TABLE site_blobs(id TEXT PRIMARY KEY, sha256 TEXT, size_bytes INTEGER, content_type TEXT, local_present INTEGER, s3_synced INTEGER, last_accessed_at TEXT, created TEXT, updated TEXT);
 		CREATE TABLE site_media(id TEXT PRIMARY KEY, filename TEXT, suggested_path TEXT, sha256 TEXT, content_type TEXT, size_bytes INTEGER, width INTEGER, height INTEGER, alt_text TEXT, archived_at TEXT, created TEXT, updated TEXT);
 		CREATE TABLE site_redirects(id TEXT PRIMARY KEY, source_path TEXT, destination TEXT, status_code INTEGER, enabled INTEGER, created TEXT, updated TEXT);
-		CREATE TABLE site_forms(id TEXT PRIMARY KEY, slug TEXT, name TEXT, enabled INTEGER, honeypot_field TEXT, min_submit_ms INTEGER, require_challenge INTEGER, blocked_domains TEXT, success_redirect TEXT, notify_webhook_url TEXT, notify_webhook_format TEXT, notify_email_to TEXT, created TEXT, updated TEXT);
+		CREATE TABLE site_forms(id TEXT PRIMARY KEY, slug TEXT, name TEXT, enabled INTEGER, honeypot_field TEXT, min_submit_ms INTEGER, require_challenge INTEGER, blocked_domains TEXT, success_redirect TEXT, notify_webhook_url TEXT, notify_webhook_secret TEXT, notify_webhook_format TEXT, notify_email_to TEXT, webhook_last_status INTEGER, webhook_last_error TEXT, webhook_last_delivery_at TEXT, created TEXT, updated TEXT);
 		CREATE TABLE site_submissions(id TEXT PRIMARY KEY, form_id TEXT, form_slug TEXT, status TEXT, sender_name TEXT, sender_email TEXT, summary TEXT, payload_json TEXT, page_path TEXT, country TEXT, ip_hash TEXT, spam_reason TEXT, created TEXT, updated TEXT);
 		CREATE TABLE analytics_events(id TEXT PRIMARY KEY, ts INTEGER, event_type TEXT, event_name TEXT, path TEXT, visitor_hash TEXT, session_hash TEXT, is_new_session INTEGER, duration_ms INTEGER, referrer_host TEXT, utm_source TEXT, utm_medium TEXT, utm_campaign TEXT, country TEXT, device_type TEXT, os TEXT, browser TEXT, props_json TEXT, created TEXT);
 		CREATE TABLE analytics_daily_pages(id TEXT PRIMARY KEY, day TEXT, path TEXT, pageviews INTEGER, unique_visitors INTEGER, entries INTEGER, bounces INTEGER, total_duration_ms INTEGER, created TEXT, updated TEXT);
@@ -151,7 +151,7 @@ func TestSQLReaderDeniesSQLiteInternalsAndSecrets(t *testing.T) {
 		CREATE TABLE sites_settings(id TEXT PRIMARY KEY, singleton TEXT, active_release_id TEXT, resend_api_key TEXT, form_challenge_secret TEXT);
 		CREATE TABLE sites_events(id TEXT PRIMARY KEY, event_type TEXT, actor TEXT, reported_agent TEXT, release_id TEXT, detail_json TEXT, created TEXT);
 		INSERT INTO users VALUES ('u1', 'a@b.test', 'hash', 'tok');
-		INSERT INTO site_forms VALUES ('f1', 'contact', 'Contact', 1, '_hp', 1500, 1, 'spam.test', '', 'https://hooks.slack.com/secret', 'slack', 'a@b.test', '2026-12-10', '2026-12-10');
+		INSERT INTO site_forms VALUES ('f1', 'contact', 'Contact', 1, '_hp', 1500, 1, 'spam.test', '', 'https://hooks.slack.com/secret', 'whsec_supersecret', 'slack', 'a@b.test', 202, '', '2026-12-10T00:00:00Z', '2026-12-10', '2026-12-10');
 		INSERT INTO sites_settings VALUES ('s1', 'default', '', 're_secret', 'ch_secret');
 		INSERT INTO analytics_salts VALUES ('salt1', '2026-12-10', 'deadbeef');
 	`); err != nil {
@@ -175,6 +175,7 @@ func TestSQLReaderDeniesSQLiteInternalsAndSecrets(t *testing.T) {
 	denied := []string{
 		"SELECT * FROM users",
 		"SELECT notify_webhook_url FROM site_forms",
+		"SELECT notify_webhook_secret FROM site_forms",
 		"SELECT * FROM sites_settings",
 		"SELECT * FROM analytics_salts",
 		"SELECT * FROM sqlite_schema",

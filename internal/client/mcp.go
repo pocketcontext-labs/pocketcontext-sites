@@ -238,7 +238,7 @@ type mcpSitesReadInput struct {
 
 type mcpSitesWriteInput struct {
 	Op             string         `json:"op" jsonschema:"release.publish, release.create_draft, upload_link.create, release.activate, release.rollback, file.put, file.patch, media.update, media.archive, redirect.upsert, redirect.delete, form.create, form.update, form.test_alert, submission.update, settings.update, wake_webhook.update, or wake_webhook.test"`
-	Input          map[string]any `json:"input,omitempty" jsonschema:"operation parameters (e.g. base_release_id, files, delete_paths, message, activate, path, content, encoding, media_id, sha256, target, replacement, release_id, version, kind, source_path, destination, status_code, slug, name, status, id, honeypot_field, min_submit_ms, require_challenge, blocked_domains, notify_webhook_url, notify_webhook_format, notify_email_to, resend_api_key, resend_from_email, enabled, url, secret, topics, clear, topic_id)"`
+	Input          map[string]any `json:"input,omitempty" jsonschema:"operation parameters (e.g. base_release_id, files, delete_paths, message, activate, path, content, encoding, media_id, sha256, target, replacement, release_id, version, kind, source_path, destination, status_code, slug, name, status, id, honeypot_field, min_submit_ms, require_challenge, blocked_domains, notify_webhook_url, notify_webhook_secret, notify_webhook_format, notify_email_to, resend_api_key, resend_from_email, enabled, url, secret, topics, clear, topic_id)"`
 	IdempotencyKey string         `json:"idempotency_key,omitempty" jsonschema:"optional unique key to make retries safe"`
 	ReportedAgent  string         `json:"reported_agent,omitempty" jsonschema:"optional agent name recorded in sites_events"`
 }

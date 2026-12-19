@@ -94,21 +94,25 @@ func recordToSiteRedirect(r *core.Record) SiteRedirect {
 func recordToSiteForm(r *core.Record) SiteForm {
 	slug := r.GetString("slug")
 	return SiteForm{
-		ID:                  r.Id,
-		Slug:                slug,
-		Name:                r.GetString("name"),
-		Enabled:             r.GetBool("enabled"),
-		HoneypotField:       r.GetString("honeypot_field"),
-		MinSubmitMs:         r.GetInt("min_submit_ms"),
-		RequireChallenge:    r.GetBool("require_challenge"),
-		BlockedDomains:      parseBlockedDomains(r.GetString("blocked_domains")),
-		SuccessRedirect:     r.GetString("success_redirect"),
-		WebhookConfigured:   strings.TrimSpace(r.GetString("notify_webhook_url")) != "",
-		NotifyWebhookFormat: r.GetString("notify_webhook_format"),
-		NotifyEmailTo:       r.GetString("notify_email_to"),
-		EndpointPath:        "/_s/forms/" + slug,
-		ChallengePath:       "/_s/forms/" + slug + "/challenge",
-		Created:             r.GetString("created"),
+		ID:                      r.Id,
+		Slug:                    slug,
+		Name:                    r.GetString("name"),
+		Enabled:                 r.GetBool("enabled"),
+		HoneypotField:           r.GetString("honeypot_field"),
+		MinSubmitMs:             r.GetInt("min_submit_ms"),
+		RequireChallenge:        r.GetBool("require_challenge"),
+		BlockedDomains:          parseBlockedDomains(r.GetString("blocked_domains")),
+		SuccessRedirect:         r.GetString("success_redirect"),
+		WebhookConfigured:       strings.TrimSpace(r.GetString("notify_webhook_url")) != "",
+		WebhookSecretConfigured: strings.TrimSpace(r.GetString("notify_webhook_secret")) != "",
+		NotifyWebhookFormat:     r.GetString("notify_webhook_format"),
+		NotifyEmailTo:           r.GetString("notify_email_to"),
+		WebhookLastStatus:       r.GetInt("webhook_last_status"),
+		WebhookLastError:        r.GetString("webhook_last_error"),
+		WebhookLastDeliveryAt:   r.GetString("webhook_last_delivery_at"),
+		EndpointPath:            "/_s/forms/" + slug,
+		ChallengePath:           "/_s/forms/" + slug + "/challenge",
+		Created:                 r.GetString("created"),
 	}
 }
 
@@ -974,8 +978,21 @@ func executeWrite(ctx context.Context, app core.App, r *http.Request, projectDir
 				if err := validatePublicWebhookURL(wh); err != nil {
 					return nil, badRequest(err.Error())
 				}
+			} else {
+				rec.Set("webhook_last_status", 0)
+				rec.Set("webhook_last_error", "")
+				rec.Set("webhook_last_delivery_at", "")
 			}
 			rec.Set("notify_webhook_url", wh)
+		}
+		if _, hasSecret := in["notify_webhook_secret"]; hasSecret {
+			sec := strArg(in, "notify_webhook_secret")
+			if sec != "" {
+				if err := validateWebhookSecret(sec); err != nil {
+					return nil, badRequest(err.Error())
+				}
+			}
+			rec.Set("notify_webhook_secret", sec)
 		}
 		if fmtVal := strArg(in, "notify_webhook_format"); fmtVal != "" {
 			switch fmtVal {
@@ -1005,12 +1022,21 @@ func executeWrite(ctx context.Context, app core.App, r *http.Request, projectDir
 		}
 		testSub := SiteSubmission{
 			ID:          "test",
+			FormID:      rec.Id,
 			FormSlug:    slug,
 			Status:      "unread",
-			SenderName:  "PocketContext Sites",
-			SenderEmail: "test@example.com",
+			SenderName:  "Ada Lovelace",
+			SenderEmail: "ada@example.com",
 			Summary:     "This is a test notification from your PocketContext Sites app.",
-			Created:     utcNowRFC3339(),
+			Payload: map[string]any{
+				"name":       "Ada Lovelace",
+				"email":      "ada@example.com",
+				"company":    "Analytical Engines",
+				"seat_count": 25,
+				"message":    "This is a test notification from your PocketContext Sites app.",
+			},
+			PagePath: "/",
+			Created:  utcNowRFC3339(),
 		}
 		siteDomain := CustomDomain()
 		if siteDomain == "" {
@@ -1018,8 +1044,11 @@ func executeWrite(ctx context.Context, app core.App, r *http.Request, projectDir
 		}
 		sent := []string{}
 		if wh := strings.TrimSpace(rec.GetString("notify_webhook_url")); wh != "" {
-			if err := sendFormWebhook(wh, rec.GetString("notify_webhook_format"), siteDomain, testSub); err != nil {
-				return nil, badRequest("Webhook test failed: " + err.Error())
+			sec := strings.TrimSpace(rec.GetString("notify_webhook_secret"))
+			status, err := sendFormWebhook(wh, rec.GetString("notify_webhook_format"), sec, siteDomain, testSub, true)
+			recordFormWebhookTelemetry(app, rec.Id, status, sanitizeWebhookError(err, wh, sec))
+			if err != nil {
+				return nil, badRequest("Webhook test failed: " + sanitizeWebhookError(err, wh, sec))
 			}
 			sent = append(sent, "webhook")
 		}

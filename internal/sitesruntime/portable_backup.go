@@ -94,7 +94,7 @@ func sanitizePortableDB(ctx context.Context, dbPath string) error {
 	defer db.Close()
 	for _, stmt := range []string{
 		"PRAGMA trusted_schema = OFF",
-		"UPDATE site_forms SET notify_webhook_url = ''",
+		"UPDATE site_forms SET notify_webhook_url = '', notify_webhook_secret = '', webhook_last_status = 0, webhook_last_error = '', webhook_last_delivery_at = ''",
 		"UPDATE sites_settings SET resend_api_key = ''",
 		"UPDATE sites_settings SET form_challenge_secret = ''",
 		"DELETE FROM analytics_salts",

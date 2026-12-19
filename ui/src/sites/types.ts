@@ -71,8 +71,12 @@ export interface SiteForm {
   blocked_domains?: string[];
   success_redirect?: string;
   webhook_configured: boolean;
+  webhook_secret_configured?: boolean;
   notify_webhook_format: string;
   notify_email_to?: string;
+  webhook_last_status?: number;
+  webhook_last_error?: string;
+  webhook_last_delivery_at?: string;
   endpoint_path: string;
   challenge_path?: string;
   submissions_count?: number;
