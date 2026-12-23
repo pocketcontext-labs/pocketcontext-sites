@@ -498,20 +498,29 @@ func (a *AnalyticsEngine) RunMaintenance() {
 				addDim("event", r.GetString("event_name"))
 			}
 		}
+		var toSave []*core.Record
 		if pCol, err := a.app.FindCachedCollectionByNameOrId("analytics_daily_pages"); err == nil {
 			for day, pages := range dayPages {
 				for p, pa := range pages {
+					uniqueVisitors := len(pa.visitors)
 					rec, findErr := a.app.FindFirstRecordByFilter("analytics_daily_pages", "day = {:d} && path = {:p}", dbx.Params{"d": day, "p": p})
-					if findErr != nil {
+					if findErr == nil {
+						if rec.GetInt("pageviews") == pa.pvs &&
+							rec.GetInt("unique_visitors") == uniqueVisitors &&
+							rec.GetInt("entries") == pa.entries &&
+							rec.GetInt("total_duration_ms") == pa.durMs {
+							continue
+						}
+					} else {
 						rec = core.NewRecord(pCol)
 						rec.Set("day", day)
 						rec.Set("path", p)
 					}
 					rec.Set("pageviews", pa.pvs)
-					rec.Set("unique_visitors", len(pa.visitors))
+					rec.Set("unique_visitors", uniqueVisitors)
 					rec.Set("entries", pa.entries)
 					rec.Set("total_duration_ms", pa.durMs)
-					_ = a.app.Save(rec)
+					toSave = append(toSave, rec)
 				}
 			}
 		}
@@ -519,23 +528,42 @@ func (a *AnalyticsEngine) RunMaintenance() {
 			for day, dims := range dayDims {
 				for key, da := range dims {
 					dt, dv, _ := strings.Cut(key, "\x00")
+					uniqueVisitors := len(da.visitors)
 					rec, findErr := a.app.FindFirstRecordByFilter("analytics_daily_dims", "day = {:d} && dim_type = {:t} && dim_value = {:v}", dbx.Params{"d": day, "t": dt, "v": dv})
-					if findErr != nil {
+					if findErr == nil {
+						if rec.GetInt("hits") == da.hits &&
+							rec.GetInt("unique_visitors") == uniqueVisitors {
+							continue
+						}
+					} else {
 						rec = core.NewRecord(dCol)
 						rec.Set("day", day)
 						rec.Set("dim_type", dt)
 						rec.Set("dim_value", dv)
 					}
 					rec.Set("hits", da.hits)
-					rec.Set("unique_visitors", len(da.visitors))
-					_ = a.app.Save(rec)
+					rec.Set("unique_visitors", uniqueVisitors)
+					toSave = append(toSave, rec)
 				}
 			}
 		}
+		if len(toSave) > 0 {
+			_ = a.app.RunInTransaction(func(tx core.App) error {
+				for _, rec := range toSave {
+					if err := tx.Save(rec); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+		}
 	}
 
-	// Prune raw events older than retention_days.
-	_, _ = a.app.DB().NewQuery("DELETE FROM analytics_events WHERE ts < {:c}").Bind(dbx.Params{"c": cutoffTS}).Execute()
+	// Prune raw events older than retention_days only when expired rows exist.
+	var expired int
+	if err := a.app.DB().NewQuery("SELECT count(*) FROM analytics_events WHERE ts < {:c}").Bind(dbx.Params{"c": cutoffTS}).Row(&expired); err == nil && expired > 0 {
+		_, _ = a.app.DB().NewQuery("DELETE FROM analytics_events WHERE ts < {:c}").Bind(dbx.Params{"c": cutoffTS}).Execute()
+	}
 
 	// Hard row cap guardrail for 2 GiB Drop volume.
 	var total int

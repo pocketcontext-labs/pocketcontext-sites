@@ -816,3 +816,95 @@ func TestFormWebhookSigningRetryAndTelemetry(t *testing.T) {
 		t.Fatalf("unexpected telemetry after retry: status=%d err=%q at=%q", sf.WebhookLastStatus, sf.WebhookLastError, sf.WebhookLastDeliveryAt)
 	}
 }
+
+func TestAnalyticsRunMaintenanceSkipsUnchangedRollupsAndNoOpPrune(t *testing.T) {
+	app, _, _ := newTestSitesApp(t)
+	eng := getAnalyticsEngine(app)
+	if eng == nil {
+		t.Fatal("expected analytics engine")
+	}
+
+	evCol, err := app.FindCachedCollectionByNameOrId("analytics_events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	yesterdayTS := time.Now().UTC().Truncate(24*time.Hour).Add(-2 * time.Hour).Unix()
+	insertEvent := func(visitor, path, country string) {
+		rec := core.NewRecord(evCol)
+		rec.Set("ts", yesterdayTS)
+		rec.Set("event_type", "pageview")
+		rec.Set("path", path)
+		rec.Set("visitor_hash", visitor)
+		rec.Set("session_hash", visitor+"-s1")
+		rec.Set("is_new_session", true)
+		rec.Set("country", country)
+		rec.Set("referrer_host", "direct")
+		rec.Set("device_type", "desktop")
+		rec.Set("os", "Linux")
+		rec.Set("browser", "Chrome")
+		if err := app.Save(rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insertEvent("v1", "/", "IT")
+
+	// First RunMaintenance rolls up yesterday's event into daily pages and dims.
+	eng.RunMaintenance()
+
+	pages1, err := app.FindAllRecords("analytics_daily_pages")
+	if err != nil || len(pages1) != 1 {
+		t.Fatalf("expected 1 daily page row, got %d (err=%v)", len(pages1), err)
+	}
+	dims1, err := app.FindAllRecords("analytics_daily_dims")
+	if err != nil || len(dims1) == 0 {
+		t.Fatalf("expected daily dim rows, got %d (err=%v)", len(dims1), err)
+	}
+	pageUpdatedBefore := pages1[0].GetString("updated")
+	dimUpdatedBefore := dims1[0].GetString("updated")
+
+	var changeCounterBefore int64
+	if err := app.DB().NewQuery("PRAGMA total_changes").Row(&changeCounterBefore); err != nil {
+		// Fallback check via record updated timestamps and SQLite data_version below.
+		changeCounterBefore = -1
+	}
+
+	// Wait briefly so any Save() would advance millisecond updated timestamps.
+	time.Sleep(15 * time.Millisecond)
+
+	// Second RunMaintenance with no new historical events must not rewrite unchanged rows.
+	eng.RunMaintenance()
+
+	pages2, err := app.FindAllRecords("analytics_daily_pages")
+	if err != nil || len(pages2) != 1 {
+		t.Fatalf("expected 1 daily page row after second maintenance, got %d (err=%v)", len(pages2), err)
+	}
+	dims2, err := app.FindAllRecords("analytics_daily_dims")
+	if err != nil || len(dims2) != len(dims1) {
+		t.Fatalf("expected %d daily dim rows after second maintenance, got %d (err=%v)", len(dims1), len(dims2), err)
+	}
+	if got := pages2[0].GetString("updated"); got != pageUpdatedBefore {
+		t.Fatalf("unchanged analytics_daily_pages row was rewritten: before=%q after=%q", pageUpdatedBefore, got)
+	}
+	if got := dims2[0].GetString("updated"); got != dimUpdatedBefore {
+		t.Fatalf("unchanged analytics_daily_dims row was rewritten: before=%q after=%q", dimUpdatedBefore, got)
+	}
+	if changeCounterBefore >= 0 {
+		var changeCounterAfter int64
+		if err := app.DB().NewQuery("PRAGMA total_changes").Row(&changeCounterAfter); err == nil && changeCounterAfter != changeCounterBefore {
+			t.Fatalf("expected zero SQLite write changes on no-op RunMaintenance, got delta=%d", changeCounterAfter-changeCounterBefore)
+		}
+	}
+
+	// Adding a new event for that same past day must still update the aggregate row.
+	insertEvent("v2", "/", "IT")
+	time.Sleep(15 * time.Millisecond)
+	eng.RunMaintenance()
+
+	pages3, err := app.FindAllRecords("analytics_daily_pages")
+	if err != nil || len(pages3) != 1 {
+		t.Fatalf("expected 1 daily page row after update, got %d (err=%v)", len(pages3), err)
+	}
+	if pages3[0].GetInt("pageviews") != 2 || pages3[0].GetInt("unique_visitors") != 2 {
+		t.Fatalf("expected updated pageviews=2 unique_visitors=2, got pv=%d uv=%d", pages3[0].GetInt("pageviews"), pages3[0].GetInt("unique_visitors"))
+	}
+}
