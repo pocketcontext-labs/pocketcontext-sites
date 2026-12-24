@@ -67,6 +67,12 @@
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     font-size: 0.9em;
   }
+
+  html:has(dialog:modal, [data-pc-scroll-lock="true"]),
+  body:has(dialog:modal, [data-pc-scroll-lock="true"]) {
+    overflow: hidden !important;
+    overscroll-behavior: none;
+  }
 }
 
 @layer components {
@@ -341,5 +347,42 @@
   .pc-chip--archived {
     background: var(--pc-danger-soft);
     color: var(--pc-danger);
+  }
+
+  .sites-mobile-topbar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    min-height: 3.5rem;
+    background: var(--pc-surface);
+    border-bottom: 1px solid var(--pc-border);
+    padding-inline: 0.75rem;
+    padding-top: env(safe-area-inset-top, 0px);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  .sites-menu-badge {
+    position: absolute;
+    top: 0;
+    right: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.05rem;
+    height: 1.05rem;
+    padding: 0 0.25rem;
+    border-radius: 999px;
+    background: var(--pc-accent-soft);
+    color: var(--pc-accent);
+    border: 1px solid color-mix(in srgb, var(--pc-accent) 30%, transparent);
+    font-size: 0.625rem;
+    font-weight: 700;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    box-shadow: 0 0 0 2px var(--pc-surface);
+    pointer-events: none;
   }
 }

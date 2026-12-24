@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   BarChart3,
   Globe,
@@ -12,7 +12,7 @@ import {
   Sun,
   X,
 } from "lucide-react";
-import { api, pb, type ConnectionState } from "./api";
+import { ACCOUNT_EMAIL, api, pb, type ConnectionState } from "./api";
 import Brand from "./Brand";
 import SignIn from "./SignIn";
 import { AppToastRegion, Button } from "./components/ui/primitives";
@@ -57,6 +57,7 @@ export default function App() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [backupsOpen, setBackupsOpen] = useState(false);
   const [connectTab, setConnectTab] = useState<ConnectTab>("general");
+  const drawerCloseRef = useRef<HTMLButtonElement>(null);
 
   const signinHash = isSigninHash(hash) ? hash : "";
   const oauthTarget = signinHash ? oauthTargetFromHash(signinHash) : null;
@@ -85,6 +86,20 @@ export default function App() {
       window.removeEventListener("hashchange", syncHash);
     };
   }, []);
+
+  useEffect(() => {
+    setDrawerOpen(false);
+  }, [hash]);
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+    drawerCloseRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setDrawerOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [drawerOpen]);
 
   useEffect(() => {
     if (!signedIn) return;
@@ -181,6 +196,17 @@ export default function App() {
     );
   }
 
+  const unreadSubmissions = workspace?.unread_submissions || 0;
+  const rawEmail = pb.authStore.record?.email;
+  const accountEmail =
+    typeof rawEmail === "string" && rawEmail && rawEmail !== ACCOUNT_EMAIL
+      ? rawEmail
+      : "";
+  const themeLabel =
+    scheme === "dark" ? "Switch to light theme" : "Switch to dark theme";
+  const toggleScheme = () =>
+    setScheme((s) => (s === "dark" ? "light" : "dark"));
+
   const navItems: {
     id: AppRoute;
     label: string;
@@ -192,11 +218,22 @@ export default function App() {
       id: "inbox",
       label: "Inbox",
       icon: Inbox,
-      badge: workspace?.unread_submissions || 0,
+      badge: unreadSubmissions,
     },
     { id: "site", label: "Site", icon: Globe },
     { id: "connect", label: "Connect & Settings", icon: Plug },
   ];
+
+  const renderBrandButton = () => (
+    <button
+      type="button"
+      onClick={() => navigate("overview")}
+      aria-label="PocketContext Sites home"
+      className="text-left bg-transparent border-0 p-0 cursor-pointer rounded-lg hover:opacity-85 transition-opacity focus-visible:outline-2 focus-visible:outline-[var(--pc-accent)] focus-visible:outline-offset-2"
+    >
+      <Brand />
+    </button>
+  );
 
   const renderNav = () => (
     <nav className="flex flex-col gap-1">
@@ -207,6 +244,7 @@ export default function App() {
           <button
             key={item.id}
             type="button"
+            aria-current={active ? "page" : undefined}
             onClick={() => navigate(item.id)}
             className={`flex items-center justify-between gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition ${
               active
@@ -215,7 +253,7 @@ export default function App() {
             }`}
           >
             <span className="flex items-center gap-2.5">
-              <Icon size={16} />
+              <Icon size={16} aria-hidden="true" />
               {item.label}
             </span>
             {item.badge && item.badge > 0 ? (
@@ -229,25 +267,21 @@ export default function App() {
     </nav>
   );
 
+  const handleSignOut = () => {
+    setDrawerOpen(false);
+    api.logout();
+    setSignedIn(false);
+  };
+
   return (
     <div className="min-h-dvh flex bg-[var(--pc-bg)] text-[var(--pc-text)]">
       {/* Desktop sidebar */}
-      <aside className="hidden md:flex md:w-60 md:flex-col border-r border-[var(--pc-border)] bg-[var(--pc-surface)] p-4 justify-between shrink-0">
-        <div className="space-y-6">
-          <div className="px-1">
-            <button
-              type="button"
-              onClick={() => navigate("overview")}
-              aria-label="PocketContext Sites home"
-              className="text-left bg-transparent border-0 p-0 cursor-pointer rounded-lg hover:opacity-85 transition-opacity focus-visible:outline-2 focus-visible:outline-[var(--pc-accent)] focus-visible:outline-offset-2"
-            >
-              <Brand />
-            </button>
-          </div>
-          {renderNav()}
+      <aside className="hidden md:flex md:w-60 md:flex-col md:sticky md:top-0 md:h-dvh border-r border-[var(--pc-border)] bg-[var(--pc-surface)] shrink-0">
+        <div className="p-4 border-b border-[var(--pc-border)] flex items-center justify-between">
+          {renderBrandButton()}
         </div>
-
-        <div className="space-y-1 pt-4 border-t border-[var(--pc-border)]">
+        <div className="flex-1 overflow-y-auto p-3">{renderNav()}</div>
+        <div className="p-3 border-t border-[var(--pc-border)] space-y-1">
           {workspace?.support_url && (
             <a
               href={workspace.support_url}
@@ -255,7 +289,7 @@ export default function App() {
               rel="noreferrer"
               className="pc-btn pc-btn--ghost pc-btn--sm w-full justify-start no-underline"
             >
-              <LifeBuoy size={15} /> Help &amp; Bug Reports
+              <LifeBuoy size={15} aria-hidden="true" /> Help &amp; Bug Reports
             </a>
           )}
           <Button
@@ -264,80 +298,158 @@ export default function App() {
             className="w-full justify-start"
             onClick={() => setBackupsOpen(true)}
           >
-            <HardDriveDownload size={15} /> Backups
+            <HardDriveDownload size={15} aria-hidden="true" /> Backups
           </Button>
           <Button
             variant="ghost"
             size="sm"
             className="w-full justify-start"
-            onClick={() => setScheme((s) => (s === "dark" ? "light" : "dark"))}
+            aria-label={themeLabel}
+            title={themeLabel}
+            onClick={toggleScheme}
           >
-            {scheme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
-            {scheme === "dark" ? "Light mode" : "Dark mode"}
+            {scheme === "dark" ? (
+              <Sun size={15} aria-hidden="true" />
+            ) : (
+              <Moon size={15} aria-hidden="true" />
+            )}
+            {scheme === "dark" ? "Light theme" : "Dark theme"}
           </Button>
           <Button
             variant="ghost"
             size="sm"
             className="w-full justify-start"
-            onClick={() => {
-              api.logout();
-              setSignedIn(false);
-            }}
+            onClick={handleSignOut}
           >
-            <LogOut size={15} /> Sign out
+            <LogOut size={15} aria-hidden="true" /> Sign out
           </Button>
         </div>
       </aside>
 
-      {/* Main area */}
-      <div className="flex-1 min-w-0 flex flex-col">
-        {/* Mobile header */}
-        <header className="md:hidden flex items-center justify-between px-4 py-3 border-b border-[var(--pc-border)] bg-[var(--pc-surface)]">
-          <button
-            type="button"
-            onClick={() => navigate("overview")}
-            aria-label="PocketContext Sites home"
-            className="text-left bg-transparent border-0 p-0 cursor-pointer rounded-lg hover:opacity-85 transition-opacity focus-visible:outline-2 focus-visible:outline-[var(--pc-accent)] focus-visible:outline-offset-2"
-          >
-            <Brand />
-          </button>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Menu"
-            onClick={() => setDrawerOpen((v) => !v)}
-          >
-            {drawerOpen ? <X size={18} /> : <Menu size={18} />}
-          </Button>
-        </header>
-
-        {drawerOpen && (
-          <div className="md:hidden border-b border-[var(--pc-border)] bg-[var(--pc-surface)] p-4 space-y-3">
-            {renderNav()}
-            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--pc-border)]">
-              <Button variant="secondary" size="sm" onClick={() => setBackupsOpen(true)}>
-                <HardDriveDownload size={14} /> Backups
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setScheme((s) => (s === "dark" ? "light" : "dark"))}
+      {/* Mobile slide-over navigation drawer */}
+      {drawerOpen && (
+        <div
+          className="md:hidden fixed inset-0 z-50 flex"
+          data-pc-scroll-lock="true"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Navigation menu"
+        >
+          <div
+            className="fixed inset-0 bg-black/50 backdrop-blur-[2px]"
+            data-testid="mobile-nav-backdrop"
+            onClick={() => setDrawerOpen(false)}
+          />
+          <aside className="relative z-10 w-72 max-w-[85vw] h-full bg-[var(--pc-surface)] border-r border-[var(--pc-border)] flex flex-col shadow-2xl">
+            <div className="p-4 border-b border-[var(--pc-border)] flex items-center justify-between gap-2">
+              {renderBrandButton()}
+              <button
+                ref={drawerCloseRef}
+                type="button"
+                className="pc-btn pc-btn--ghost pc-btn--icon"
+                aria-label="Close navigation"
+                onClick={() => setDrawerOpen(false)}
               >
-                {scheme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
+                <X size={16} aria-hidden="true" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-3">{renderNav()}</div>
+            <div className="p-3 border-t border-[var(--pc-border)] space-y-1.5">
+              {workspace?.support_url && (
+                <a
+                  href={workspace.support_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={() => setDrawerOpen(false)}
+                  className="pc-btn pc-btn--ghost pc-btn--sm w-full justify-start no-underline"
+                >
+                  <LifeBuoy size={15} aria-hidden="true" /> Help &amp; Bug Reports
+                </a>
+              )}
+              <Button
+                variant="ghost"
+                size="sm"
+                className="w-full justify-start"
+                onClick={() => {
+                  setDrawerOpen(false);
+                  setBackupsOpen(true);
+                }}
+              >
+                <HardDriveDownload size={15} aria-hidden="true" /> Backups
               </Button>
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => {
-                  api.logout();
-                  setSignedIn(false);
-                }}
+                className="w-full justify-start"
+                aria-label={themeLabel}
+                title={themeLabel}
+                onClick={toggleScheme}
               >
-                <LogOut size={14} /> Sign out
+                {scheme === "dark" ? (
+                  <Sun size={15} aria-hidden="true" />
+                ) : (
+                  <Moon size={15} aria-hidden="true" />
+                )}
+                {scheme === "dark" ? "Light theme" : "Dark theme"}
+              </Button>
+              {accountEmail && (
+                <div className="px-2.5 pt-1 text-xs text-[var(--pc-text-muted)] break-all">
+                  {accountEmail}
+                </div>
+              )}
+              <Button
+                variant="secondary"
+                size="sm"
+                className="w-full"
+                onClick={handleSignOut}
+              >
+                <LogOut size={14} aria-hidden="true" />
+                Sign out
               </Button>
             </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Main area */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Mobile sticky top bar */}
+        <header className="sites-mobile-topbar md:hidden">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="relative inline-flex">
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Open navigation"
+                aria-expanded={drawerOpen}
+                onClick={() => setDrawerOpen(true)}
+              >
+                <Menu size={18} aria-hidden="true" />
+              </Button>
+              {unreadSubmissions > 0 && (
+                <span className="sites-menu-badge" aria-hidden="true">
+                  {unreadSubmissions > 99 ? "99+" : unreadSubmissions}
+                </span>
+              )}
+            </span>
+            {renderBrandButton()}
           </div>
-        )}
+          <div className="flex items-center gap-1 shrink-0">
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={themeLabel}
+              title={themeLabel}
+              onClick={toggleScheme}
+            >
+              {scheme === "dark" ? (
+                <Sun size={15} aria-hidden="true" />
+              ) : (
+                <Moon size={15} aria-hidden="true" />
+              )}
+            </Button>
+          </div>
+        </header>
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-6xl w-full mx-auto">
           {route === "overview" && (

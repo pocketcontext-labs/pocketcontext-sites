@@ -43,6 +43,7 @@ export function Button({
   disabled?: boolean;
   title?: string;
   "aria-label"?: string;
+  "aria-expanded"?: boolean;
   children?: React.ReactNode;
 }) {
   const cls = [

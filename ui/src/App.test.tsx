@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { api, pb } from "./api";
@@ -229,5 +229,75 @@ describe("App Drop SSO callback fragment cleanup", () => {
     expect(await view.findByRole("heading", { name: "Connect via MCP" })).toBeInTheDocument();
     expect(view.getByRole("heading", { name: "Connected apps" })).toBeInTheDocument();
     expect(view.queryByText(/Local CLI & Agent Skill/i)).not.toBeInTheDocument();
+  });
+
+  it("opens a Drop-style left navigation drawer from the top-left mobile menu button and closes on Escape, backdrop, close button, or route change", async () => {
+    vi.spyOn(api, "readWorkspaceInfo").mockResolvedValue({
+      drop_domain: "sites.example.test",
+      custom_domain: "myportfolio.example",
+      site_url: "https://myportfolio.example",
+      app_url: "https://sites.example.test",
+      support_url: "https://drop.example.test/#/support",
+      release_count: 0,
+      media_count: 0,
+      redirect_count: 0,
+      unread_submissions: 3,
+      total_submissions: 3,
+      live_visitors: 0,
+      local_blob_bytes: 0,
+      local_blob_count: 0,
+      forms: [],
+      settings: {
+        active_release_id: "",
+        analytics_enabled: true,
+        analytics_inject_script: true,
+        analytics_retention_days: 30,
+        clean_urls: true,
+        resend_configured: false,
+        mcp_redirect_exceptions: [],
+        revision: 1,
+      },
+    });
+
+    window.history.replaceState(null, "", "/#/");
+    const view = render(<App />);
+
+    const openBtn = await view.findByRole("button", { name: "Open navigation" });
+    expect(openBtn).toHaveAttribute("aria-expanded", "false");
+    expect(openBtn.closest("header")).toHaveClass("sites-mobile-topbar");
+    await waitFor(() => {
+      expect(openBtn.parentElement?.querySelector(".sites-menu-badge")).toHaveTextContent("3");
+    });
+
+    // Open left slide-over drawer
+    fireEvent.click(openBtn);
+    const dialog = view.getByRole("dialog", { name: "Navigation menu" });
+    expect(dialog).toHaveAttribute("data-pc-scroll-lock", "true");
+    expect(openBtn).toHaveAttribute("aria-expanded", "true");
+    const closeBtn = within(dialog).getByRole("button", { name: "Close navigation" });
+    expect(document.activeElement).toBe(closeBtn);
+    expect(within(dialog).getByText("owner@example.com")).toBeInTheDocument();
+    expect(within(dialog).getByRole("link", { name: /Help & Bug Reports/i })).toBeInTheDocument();
+
+    // Close via Escape
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(view.queryByRole("dialog", { name: "Navigation menu" })).not.toBeInTheDocument();
+
+    // Reopen and close via backdrop click
+    fireEvent.click(openBtn);
+    fireEvent.click(view.getByTestId("mobile-nav-backdrop"));
+    expect(view.queryByRole("dialog", { name: "Navigation menu" })).not.toBeInTheDocument();
+
+    // Reopen and close via close button
+    fireEvent.click(openBtn);
+    fireEvent.click(view.getByRole("button", { name: "Close navigation" }));
+    expect(view.queryByRole("dialog", { name: "Navigation menu" })).not.toBeInTheDocument();
+
+    // Reopen and navigate from inside the drawer
+    fireEvent.click(openBtn);
+    const reopened = view.getByRole("dialog", { name: "Navigation menu" });
+    fireEvent.click(within(reopened).getByRole("button", { name: "Site" }));
+    expect(view.queryByRole("dialog", { name: "Navigation menu" })).not.toBeInTheDocument();
+    expect(window.location.hash).toBe("#/site");
   });
 });
