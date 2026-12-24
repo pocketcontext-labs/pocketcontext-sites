@@ -368,18 +368,18 @@ export function InboxView({
                   </div>
                 ))}
               </div>
-              <form onSubmit={(e) => void handleCreateForm(e)} className="flex gap-2 pt-1">
+              <form onSubmit={(e) => void handleCreateForm(e)} className="flex flex-wrap sm:flex-nowrap gap-2 pt-1">
                 <input
                   value={newSlug}
                   onChange={(e) => setNewSlug(e.target.value)}
                   placeholder="slug (e.g. waitlist)"
-                  className="pc-input text-xs flex-1"
+                  className="pc-input text-xs flex-1 min-w-[120px]"
                 />
                 <input
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
                   placeholder="Label"
-                  className="pc-input text-xs flex-1"
+                  className="pc-input text-xs flex-1 min-w-[120px]"
                 />
                 <Button type="submit" variant="secondary" size="sm">
                   <Plus size={14} /> Add

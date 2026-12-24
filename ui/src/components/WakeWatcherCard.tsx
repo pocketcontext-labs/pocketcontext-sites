@@ -458,7 +458,7 @@ export function WakeWatcherCard({ scopes }: { scopes: WakeScopeOption[] }) {
               />
             </label>
 
-            <div className="flex items-center gap-2 pt-0.5">
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
               <Button type="submit" variant="primary" size="sm" disabled={savingWebhook}>
                 {savingWebhook
                   ? "Saving…"

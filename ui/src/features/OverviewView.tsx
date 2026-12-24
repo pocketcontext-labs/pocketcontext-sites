@@ -301,10 +301,10 @@ export function OverviewView({
               3. Required to go live: Attach your custom domain on Drop
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-start gap-2 text-xs text-[var(--pc-text-muted)] max-w-lg">
+              <div className="flex items-start gap-2 text-xs text-[var(--pc-text-muted)] max-w-lg min-w-0">
                 <Globe size={14} className="shrink-0 mt-0.5" />
                 {workspace.custom_domain ? (
-                  <span>
+                  <span className="min-w-0 break-words">
                     Custom domain active:{" "}
                     <a
                       href={workspace.site_url}
@@ -322,7 +322,7 @@ export function OverviewView({
                   </span>
                 )}
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {workspace.manage_url && (
                   <a
                     href={workspace.manage_url}

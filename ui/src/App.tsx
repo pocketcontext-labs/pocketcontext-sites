@@ -314,7 +314,7 @@ export default function App() {
         {drawerOpen && (
           <div className="md:hidden border-b border-[var(--pc-border)] bg-[var(--pc-surface)] p-4 space-y-3">
             {renderNav()}
-            <div className="flex items-center gap-2 pt-2 border-t border-[var(--pc-border)]">
+            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--pc-border)]">
               <Button variant="secondary" size="sm" onClick={() => setBackupsOpen(true)}>
                 <HardDriveDownload size={14} /> Backups
               </Button>

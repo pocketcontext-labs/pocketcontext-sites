@@ -134,13 +134,15 @@ describe("App Drop SSO callback fragment cleanup", () => {
 
   it("renders onboarding card when no release is published yet", async () => {
     window.history.replaceState(null, "", "/#/");
-    const { findByText } = render(<App />);
+    const { findByText, findByRole } = render(<App />);
     expect(
       await findByText(/Launch your site with your AI agent/i),
     ).toBeInTheDocument();
     expect(
       await findByText(/Custom domain required to serve your site publicly/i),
     ).toBeInTheDocument();
+    const openMediaBtn = await findByRole("button", { name: /Open Media & Releases/i });
+    expect(openMediaBtn.parentElement).toHaveClass("flex-wrap");
   });
 
   it("shows domain-required warning instead of Live badge when published without a custom domain", async () => {
